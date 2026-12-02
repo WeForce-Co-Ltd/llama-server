@@ -4,7 +4,7 @@
 | Component | Verified Spec | Impact on Plan |
 |---|---|---|
 | **GPU** | NVIDIA GeForce RTX 5070 Ti (Blackwell `sm_120`, 16,303 MiB total, **15,461 MiB / ~15.1 GiB free**) | Desktop uses 377 MiB; keep inference VRAM <= **14.5 GiB** |
-| **Driver / CUDA** | Driver `580.95.05` (supports CUDA 13.0); local toolkit `nvcc 12.9` | Use Unsloth prebuilt `cuda13-portable` tarball (bundles CUDA 13 runtime + Inkling patches) |
+| **Driver / CUDA** | Driver `580.95.05` (supports CUDA 13.0); local toolkit `nvcc 12.9` | Use Unsloth prebuilt `cuda12-newer` tarball linked against `/usr/local/cuda-12.9/lib64` |
 | **CPU** | Intel Core Ultra 7 265K (20 cores, AVX2 / AVX-VNNI) | Fast CPU fallback for `-ot` hybrid MoE if ever needed |
 | **RAM** | 93 GiB usable (90 GiB free) + 14 GiB Swap | Headroom for future hybrid offload or KV tiering |
 | **Disk** | `/home` has **1.7 TB free** NVMe (`/dev/nvme1n1p4`) | Store runtime and models under `~/inkling/` |
@@ -13,9 +13,9 @@
 
 ## 2. Architecture & Auto-Decisions (gstack 6 Principles)
 
-1. **Engine — Prebuilt Unsloth `llama.cpp` (`b12858-mix-86f7dbf`, `linux-x64-cuda13-portable`)** *(Mechanical — Reuse Ladder + Completeness)*
+1. **Engine — Prebuilt Unsloth `llama.cpp` (`b12858-mix-86f7dbf`, `linux-x64-cuda12-newer`)** *(Mechanical — Reuse Ladder + Completeness)*
    - Mainline `llama.cpp` can output gibberish on Inkling 2 Mini's custom NVFP4/dynamic quant scales.
-   - Unsloth's `b12858-mix-86f7dbf` portable CUDA 13 build includes Inkling 2 Mini fixes (up to 1.9x faster), requires zero `cmake` compilation, and avoids system CUDA 12.9 vs 13.0 mismatches.
+   - Unsloth's `b12858-mix-86f7dbf` CUDA 12 build includes Inkling 2 Mini fixes (up to 1.9x faster), links natively against `/usr/local/cuda-12.9/lib64`, and requires zero `cmake` compilation.
 2. **Primary Model — `Inkling-2-Mini-UD-Q3_K_XL.gguf` (12.70 GiB)** *(Mechanical — Hard VRAM Constraint)*
    - Original plan's `Q4_K_XL` (~11.5 GB estimate) is actually **16.42 GiB** on Hugging Face and will NOT fit in 15.1 GiB free VRAM.
    - `UD-Q3_K_XL` (12.70 GiB, KLD `0.0174`, `96.3%` top-1 accuracy) is the highest-precision quant that fits 100% in VRAM (`-ngl 99`) while leaving **~2.4 GiB** for KV cache + compute buffers.
