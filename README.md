@@ -62,6 +62,7 @@ curl http://<HOST_IP>:8080/v1/chat/completions \
 
 ## 重要注意事項（Guardrails）
 
+- **模型切換權限（模式 1：單模型鎖定）**：Port `8080` 僅常駐單一模型，不開放網頁端或 API 端任意熱切換，避免多人共用時互洗 VRAM / KV Cache；切換模型須由管理者透過 SSH 執行（例如 `MODEL_PATH=~/inkling/models/<MODEL>.gguf ./scripts/start_server.sh`）。
 - **務必設定 `temperature: 1.0`**：Inkling 2 Mini 針對 `temp=1.0` 最佳化，若呼叫端傳入 `temperature: 0` 或 greedy decoding 容易發生重複迴圈（token loop）。
 - **務必開啟 Flash Attention（`-fa on`）**：搭配 `-ctv q8_0` 壓縮 KV Cache 時為必要參數，並確保 32K context 下 VRAM 控制在 14.5 GiB 以內。
 - **勿將大型模型權重（`.gguf`）或二進位壓縮檔（`.tar.gz`）提交至本 Repo**。
