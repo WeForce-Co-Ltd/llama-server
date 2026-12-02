@@ -1,0 +1,8 @@
+# 2026-12-02 Gemini CLI: Ignore model weights, binaries, and runtime logs
+*.gguf
+*.tar.gz
+*.log
+bin/
+models/
+logs/
+.DS_Store
