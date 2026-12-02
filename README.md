@@ -2,20 +2,20 @@
 
 ## 專案目的
 
-本 Repo 用於記錄與維護 **WeForce 內部地端 LLM 推理伺服器（`llama-server`）** 在 **5070Ti 主機（`192.168.0.100`）** 上的部署架構、硬體限制分析、啟動腳本與實測驗證紀錄。
+本 Repo 用於記錄與維護 **WeForce 內部地端 LLM 推理伺服器（`llama-server`）** 在 **5070Ti 主機** 上的部署架構、硬體限制分析、啟動腳本與實測驗證紀錄。
 
 核心目標：
-1. **建立穩定、可重現的 OpenAI 相容地端 API**（`http://192.168.0.100:8080/v1`），供團隊與開發工具（Coding Agent、CLI 等）在內網呼叫。
+1. **建立穩定、可重現的 OpenAI 相容地端 API**（`http://<HOST_IP>:8080/v1`，啟動腳本預設監聽 `0.0.0.0:8080`，切換至 WeForce 網域後自動適用新 IP），供團隊與開發工具（Coding Agent、CLI 等）在內網呼叫。
 2. **最大化 16GB VRAM + 96GB RAM 異質硬體效能**：以 100% VRAM 駐留（`-ngl 99`）確保最高 `tokens/s`，並記錄量化選型、KV Cache 壓縮（`-fa on -ctk q8_0 -ctv q8_0`）與未來長上下文 / MoE offload 的調校依據。
 3. **保留部署與排錯脈絡**：完整留存原始規劃、gstack 審查修正項目（例如避開主線 `llama.cpp` 亂碼問題與 CUDA 12.9 runtime 對應）以及各階段實機驗收數據，方便日後維護與遷移。
 
 ---
 
-## 目標主機硬體規格（5070Ti / `192.168.0.100`）
+## 目標主機硬體規格（5070Ti）
 
 | 項目 | 實測規格 | 備註 |
 |---|---|---|
-| **主機 / 系統** | `weforce-System-Product-Name` / Ubuntu 24.04.2 LTS (`6.14.0-34-generic`) | |
+| **主機 / 系統** | `weforce-System-Product-Name` / Ubuntu 24.04.2 LTS (`6.14.0-34-generic`) | 初始建置 IP 為 `192.168.0.100`，加入 WeForce 網域後依實際配發 IP / Hostname 連線 |
 | **GPU** | NVIDIA GeForce RTX 5070 Ti（Blackwell `sm_120`，16,303 MiB GDDR7） | 桌面佔用 ~377 MiB，**可用約 15.1 GiB** |
 | **驅動 / CUDA** | Driver `580.95.05`（支援至 CUDA 13.0）/ 本機 Toolkit `CUDA 12.9` | 對應 Unsloth `cuda12-newer` 預編譯版 |
 | **CPU** | Intel Core Ultra 7 265K（20 核心，支援 AVX2 / AVX-VNNI） | |
@@ -38,16 +38,17 @@
 ## 快速啟動與測試
 
 ```bash
-# 在 5070Ti (192.168.0.100) 上執行
+# 在 5070Ti 主機上執行（預設監聽 0.0.0.0:8080）
 ./scripts/start_server.sh
 ```
 
 ### 健康檢查與 API 測試
 
 ```bash
-curl http://192.168.0.100:8080/health
+# 將 <HOST_IP> 替換為 5070Ti 在 WeForce 網域的實際 IP 或主機名稱
+curl http://<HOST_IP>:8080/health
 
-curl http://192.168.0.100:8080/v1/chat/completions \
+curl http://<HOST_IP>:8080/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "inkling-2-mini",
