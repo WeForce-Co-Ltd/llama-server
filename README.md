@@ -83,6 +83,7 @@ flowchart LR
 
 ## 技術文件索引（供工程團隊維護查閱）
 
+- **[同仁實戰使用手冊（登入、Excel/PDF、網路搜尋、程式碼直譯器）](docs/user-guide.md)**
 - [原始架構規劃](docs/original-plan.md)
 - [gstack 審查與優化後部署計畫](docs/deployment-plan.md)
 - [各階段實機驗收與效能實測紀錄](docs/verification-log.md)
