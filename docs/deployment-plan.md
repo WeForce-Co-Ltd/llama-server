@@ -1,6 +1,6 @@
-# Execution Plan: Inkling 2 Mini on `192.168.0.100` (gstack Autoplan)
+# Execution Plan: Inkling 2 Mini (gstack Autoplan)
 
-## 1. Verified Hardware & Environment (`192.168.0.100`)
+## 1. Verified Hardware & Environment 
 | Component | Verified Spec | Impact on Plan |
 |---|---|---|
 | **GPU** | NVIDIA GeForce RTX 5070 Ti (Blackwell `sm_120`, 16,303 MiB total, **15,461 MiB / ~15.1 GiB free**) | Desktop uses 377 MiB; keep inference VRAM <= **14.5 GiB** |
@@ -24,13 +24,13 @@
    - `-fa on` is required for `-ctv q8_0` and slashes KV/attention memory at 32K context.
    - `-np 1` dedicates the full 32K KV cache to one slot (no hidden slot splitting).
    - `--temp 1.0` sets the anti-loop default (clients must also send `temperature: 1.0`).
-   - `--host 0.0.0.0` allows direct LAN access from Mac (`192.168.0.103`) to `http://192.168.0.100:8080/v1`.
+   - `--host 0.0.0.0` allows direct LAN access to `http://{IP}:8080/v1`.
 
 ---
 
 ## 3. Execution Steps
 
-- [ ] **Step 1**: Create `~/inkling/{bin,models,logs}` on `192.168.0.100`.
+- [ ] **Step 1**: Create `~/inkling/{bin,models,logs}`.
 - [ ] **Step 2**: Download & extract `app-b12858-mix-86f7dbf-linux-x64-cuda13-portable.tar.gz` (430 MB) from `unslothai/llama.cpp` releases; verify `llama-server --version`.
 - [ ] **Step 3**: Download `Inkling-2-Mini-UD-Q3_K_XL.gguf` (12.70 GiB) from `unsloth/Inkling-2-Mini-GGUF` into `~/inkling/models/` with resumable `curl -C - -L`.
 - [ ] **Step 4**: Launch `llama-server` with a reusable start script `~/inkling/start_server.sh` (backgrounded with log at `~/inkling/logs/server.log`).
