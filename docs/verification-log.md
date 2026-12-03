@@ -41,3 +41,10 @@ All three files downloaded cleanly into `~/inkling/models/` using auto-resuming 
   - `GET http://127.0.0.1:8080/health` → `{"status":"ok"}`
   - **VRAM impact**: `7,429 MiB` vs `7,425 MiB` before launch (**~0 MiB VRAM overhead**)
   - **RAM impact**: `3.8 GiB` total system used (`89 GiB` available out of `93 GiB`)
+
+## Stage 7 — 32K/Slot Context Upgrade & Guard Proxy (PASSED — 2026-12-03)
+- **Root cause fixed**: `-c 32768 -np 4` split context to `8,192` tokens/slot, causing large Excel uploads to truncate (`n_tokens = 8191, truncated = 1`).
+- Upgraded `qwen3` in `scripts/switch_model.sh` to **`-c 98304 -np 3`** (`n_ctx_slot = 32768` per user, `12,601 MiB` VRAM used / `3,237 MiB` free). Verified real Excel workbook analysis succeeded in Open WebUI.
+- Deployed `scripts/guard_proxy.py` (`0.0.0.0:8080` → `127.0.0.1:8081`, CPU-only):
+  - Pre-check via `/tokenize`: intercepts prompts `> 29,000` tokens (verified with 120K-token test) and returns clear Traditional Chinese guidance.
+  - Post-check: appends Traditional Chinese notice whenever `finish_reason == "length"` (verified on both streaming and non-streaming responses).

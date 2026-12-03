@@ -36,7 +36,7 @@ flowchart LR
 | 模型模式 | 專長領域 | 支援功能 | 實測速度 | 顯卡使用量 |
 |---|---|---|---|---|
 | **Inkling 2 Mini** *(預設主力)* | 寫程式、複雜問題分析、工程除錯 | 文字對話、程式碼附件、**圖片辨識** | **101.7 tok/s** | `14.3 GB / 16 GB`（單人深度運算） |
-| **Qwen3-8B** *(中文高速)* | 繁體中文撰寫、文件摘要、日常問答 | 文字對話、檔案附件、**4 人同時併發** | **133.5 tok/s** | `7.5 GB / 16 GB`（高餘裕低負載） |
+| **Qwen3-8B** *(中文高速)* | 繁體中文撰寫、Excel / PDF 摘要、日常問答 | 文字對話、Excel / PDF 附件、**3 人同時併發（每人完整 32K 長度）** | **133.5 tok/s** | `12.3 GB / 16 GB`（含 96K 總記憶空間） |
 
 > **為什麼採「管理者切換」而非網頁隨意切換？**  
 > 單張 16GB 顯卡同一時間載入一套主力模型效能最佳。採用**模式 1（單模型鎖定）**由管理者統一切換，可避免 A 同事正在分析資料時，被 B 同事在網頁誤切模型而中斷工作。
@@ -76,6 +76,9 @@ flowchart LR
 - **硬體配置**：Intel Core Ultra 7 265K（20 核心）/ NVIDIA RTX 5070 Ti（16GB GDDR7）/ 96GB 系統記憶體 / 1.8TB NVMe SSD。
 - **網路安全**：服務僅在內部區域網路提供，不對公網裸露；未來若移至正式 WeForce 網域，服務會自動套用新配發的內網 IP，無需修改設定。
 
+- **超長內容自動中文提醒（Guard Proxy）**：因地端桌機單次對話上限為 `32K tokens`，系統已內建保護代理層——若上傳過大的 Excel / PDF 超過安全上限，會自動以繁體中文告知原因與精簡建議，避免無預警截斷。
+- **同仁帳號權限管理**：在 Open WebUI（Port `3000`）中，管理員可至 **管理員面板 → 設定 → 驗證（Authentication）** 控制是否開放同仁自行註冊，以及新帳號預設為「待審核（`pending`）」或「直接啟用（`user`）」。
+
 ---
 
 ## 技術文件索引（供工程團隊維護查閱）
@@ -83,4 +86,4 @@ flowchart LR
 - [原始架構規劃](docs/original-plan.md)
 - [gstack 審查與優化後部署計畫](docs/deployment-plan.md)
 - [各階段實機驗收與效能實測紀錄](docs/verification-log.md)
-- [管理者模型切換腳本](scripts/switch_model.sh) / [Open WebUI 啟動腳本](scripts/start_webui.sh) / [基礎啟動腳本](scripts/start_server.sh)
+- [管理者模型切換腳本](scripts/switch_model.sh) / [超長保護代理](scripts/guard_proxy.py) / [Open WebUI 啟動腳本](scripts/start_webui.sh) / [基礎啟動腳本](scripts/start_server.sh)

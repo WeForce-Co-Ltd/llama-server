@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# 2026-12-03 Gemini CLI: Admin-only Mode 1 model switcher for llama-server on 5070Ti (with optional mmproj vision)
+# 2026-12-03 Gemini CLI: Admin-only Mode 1 model switcher (llama-server on 127.0.0.1:8081 behind guard_proxy on 0.0.0.0:8080)
 set -euo pipefail
 
 TARGET="${1:-inkling}"
 INKLING_DIR="${INKLING_DIR:-$HOME/inkling}"
 LOG_FILE="$INKLING_DIR/logs/server.log"
+PROXY_LOG="$INKLING_DIR/logs/guard_proxy.log"
 EXTRA_ARGS=()
 
 case "$TARGET" in
@@ -12,6 +13,7 @@ case "$TARGET" in
     MODEL="$INKLING_DIR/models/Inkling-2-Mini-UD-Q3_K_XL.gguf"
     ALIAS="inkling-2-mini"
     NP=1
+    CTX=32768
     TEMP="1.0"
     if [[ -f "$INKLING_DIR/models/mmproj-F16.gguf" ]]; then
       EXTRA_ARGS=(-mm "$INKLING_DIR/models/mmproj-F16.gguf")
@@ -20,7 +22,8 @@ case "$TARGET" in
   qwen3|qwen)
     MODEL="$INKLING_DIR/models/Qwen3-8B-Q4_K_M.gguf"
     ALIAS="qwen3-8b"
-    NP=4
+    NP=3
+    CTX=98304
     TEMP="0.7"
     ;;
   *)
@@ -46,20 +49,30 @@ nohup "$INKLING_DIR/bin/llama-server" \
   -fa on \
   -ctk q8_0 \
   -ctv q8_0 \
-  -c 32768 \
+  -c "$CTX" \
   -np "$NP" \
   --temp "$TEMP" \
-  --host 0.0.0.0 \
-  --port 8080 \
-  --path "$INKLING_DIR/public" > "$LOG_FILE" 2>&1 &
+  --host 127.0.0.1 \
+  --port 8081 > "$LOG_FILE" 2>&1 &
 
-echo "Started $ALIAS (PID $!, np=$NP, temp=$TEMP). Waiting for /health..."
+echo "Started $ALIAS (PID $!, np=$NP, ctx=$CTX [$((CTX/NP))/slot], temp=$TEMP) on 127.0.0.1:8081. Waiting..."
 for i in $(seq 1 60); do
-  if curl -sf http://127.0.0.1:8080/health | grep -q '"ok"'; then
-    echo "READY: $ALIAS on port 8080"
-    exit 0
+  if curl -sf http://127.0.0.1:8081/health | grep -q '"ok"'; then
+    echo "BACKEND READY: $ALIAS"
+    break
   fi
   sleep 2
 done
-echo "ERROR: $ALIAS did not become healthy in 120s. Check $LOG_FILE" >&2
-exit 1
+
+# Ensure guard_proxy is running on 0.0.0.0:8080
+if ! pgrep -f "uvicorn guard_proxy:app" >/dev/null 2>&1; then
+  (cd "$INKLING_DIR" && CUDA_VISIBLE_DEVICES="" nohup "$HOME/open-webui/venv/bin/uvicorn" guard_proxy:app --host 0.0.0.0 --port 8080 > "$PROXY_LOG" 2>&1 &)
+  sleep 2
+fi
+
+if curl -sf http://127.0.0.1:8080/health | grep -q '"ok"'; then
+  echo "READY: $ALIAS via Guard Proxy on 0.0.0.0:8080"
+else
+  echo "ERROR: Guard Proxy health check failed. Check $PROXY_LOG" >&2
+  exit 1
+fi
