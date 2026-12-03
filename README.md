@@ -1,77 +1,83 @@
-# llama-server（WeForce 地端 LLM 推理伺服器部署紀錄）
+# WeForce 內部地端 AI 伺服器（`llama-server`）
 
-## 專案目的
-
-本 Repo 用於記錄與維護 **WeForce 內部地端 LLM 推理伺服器（`llama-server`）** 在 **5070Ti 主機** 上的部署架構、硬體限制分析、啟動腳本與實測驗證紀錄。
-
-核心目標：
-1. **建立穩定、可重現的 OpenAI 相容地端 API**（`http://<HOST_IP>:8080/v1`，啟動腳本預設監聽 `0.0.0.0:8080`，切換至 WeForce 網域後自動適用新 IP），供團隊與開發工具（Coding Agent、CLI 等）在內網呼叫。
-2. **最大化 16GB VRAM + 96GB RAM 異質硬體效能**：以 100% VRAM 駐留（`-ngl 99`）確保最高 `tokens/s`，並記錄量化選型、KV Cache 壓縮（`-fa on -ctk q8_0 -ctv q8_0`）與未來長上下文 / MoE offload 的調校依據。
-3. **保留部署與排錯脈絡**：完整留存原始規劃、gstack 審查修正項目（例如避開主線 `llama.cpp` 亂碼問題與 CUDA 12.9 runtime 對應）以及各階段實機驗收數據，方便日後維護與遷移。
+> **一句話介紹**：架設在公司內部主機（**5070Ti**）上的**私有版 ChatGPT 與程式開發助手**。所有對話、程式碼與圖片都在公司內部運算，**資料絕不外流、免付雲端月費與 API 費用**，打開瀏覽器即可使用。
 
 ---
 
-## 目標主機硬體規格（5070Ti）
+## 為什麼要建置這套系統？（核心價值）
 
-| 項目 | 實測規格 | 備註 |
-|---|---|---|
-| **主機 / 系統** | `weforce-System-Product-Name` / Ubuntu 24.04.2 LTS (`6.14.0-34-generic`) | 初始建置 IP 為 `192.168.0.100`，加入 WeForce 網域後依實際配發 IP / Hostname 連線 |
-| **GPU** | NVIDIA GeForce RTX 5070 Ti（Blackwell `sm_120`，16,303 MiB GDDR7） | 桌面佔用 ~377 MiB，**可用約 15.1 GiB** |
-| **驅動 / CUDA** | Driver `580.95.05`（支援至 CUDA 13.0）/ 本機 Toolkit `CUDA 12.9` | 對應 Unsloth `cuda12-newer` 預編譯版 |
-| **CPU** | Intel Core Ultra 7 265K（20 核心，支援 AVX2 / AVX-VNNI） | |
-| **系統記憶體** | 96 GB DDR（系統可用 93 GiB + Swap 14 GiB） | 預留給未來 `-ot` MoE offload 或 KV tiering |
-| **儲存空間** | 1.8 TB NVMe（`/home` 剩餘 1.7 TB） | 部署根目錄：`~/inkling/` |
+| 面向 | 帶來的效益 |
+|---|---|
+| **資安與機密保護** | 100% 在公司內部主機運算，機密文件、程式碼與截圖**不會上傳至任何外部雲端**。 |
+| **零持續訂閱成本** | 採用開源模型與現有單張 RTX 5070 Ti 顯卡，**無按量計費的雲端 API 帳單**。 |
+| **極速即時回應** | 實測生成速度達 **100 – 133 tok/s**（約為人類閱讀速度的 **5–10 倍**），打字機串流幾乎零等待。 |
+| **多元使用方式** | 同仁可直接用**網頁聊天（支援上傳程式碼與圖片）**，工程師也能直接串接 IDE 開發工具。 |
 
 ---
 
-## 引擎與模型選型
+## 運作架構一覽
 
-- **推理引擎**：[unslothai/llama.cpp](https://github.com/unslothai/llama.cpp/releases/tag/b12858-mix-86f7dbf)（`app-b12858-mix-86f7dbf-linux-x64-cuda12-newer.tar.gz`）
-  - *選用原因*：主線 `llama.cpp` 在 Inkling 2 Mini 的動態 NVFP4 量化格式上可能輸出亂碼；Unsloth 修補版已修正此問題且推理速度最高快 1.9 倍，並直接對應本機 `/usr/local/cuda-12.9/lib64`。
-- **主力模型**：[`unsloth/Inkling-2-Mini-GGUF`](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF) — `Inkling-2-Mini-UD-Q3_K_XL.gguf`（**12.70 GiB**）
-  - 相較 `UD-Q8_K_XL` 平均 KLD 僅 `0.0174`（Top-1 一致率 `96.3%`）。
-  - 可 **100% 載入 VRAM（`-ngl 99`）**，仍保留約 2.4 GiB 供 Flash Attention 與 Q8_0 KV Cache 使用。
-  - *備註*：`UD-Q4_K_XL` 實際檔案達 `16.42 GiB`，超過 15.1 GiB 可用 VRAM，故不作預設。
-
----
-
-## 快速啟動與測試
-
-```bash
-# 在 5070Ti 主機上執行（預設監聽 0.0.0.0:8080）
-./scripts/start_server.sh
-```
-
-### 健康檢查與 API 測試
-
-```bash
-# 將 <HOST_IP> 替換為 5070Ti 在 WeForce 網域的實際 IP 或主機名稱
-curl http://<HOST_IP>:8080/health
-
-curl http://<HOST_IP>:8080/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "inkling-2-mini",
-    "temperature": 1.0,
-    "max_tokens": 256,
-    "messages": [{"role": "user", "content": "Write a Python one-liner to reverse a string."}]
-  }'
+```mermaid
+flowchart LR
+    U1["同仁瀏覽器<br/>(網頁聊天 / 上傳檔案與圖片)"] --> S["WeForce 內部 AI 主機 (5070Ti)<br/>Port 8080 · 僅限內網存取"]
+    U2["工程師開發工具<br/>(Cursor / Cline / Python)"] --> S
+    S --> G["NVIDIA RTX 5070 Ti (16GB)<br/>全速 GPU 運算 · 資料不出內網"]
+    G --> M1["模式 A：Inkling 2 Mini<br/>(寫程式 / 深度推理 / 看圖)"]
+    G --> M2["模式 B：Qwen3-8B<br/>(繁體中文對話 / 多人同時使用)"]
 ```
 
 ---
 
-## 重要注意事項（Guardrails）
+## 內建兩套 AI 引擎（依任務需求切換）
 
-- **模型切換權限（模式 1：單模型鎖定）**：Port `8080` 僅常駐單一模型，不開放網頁端或 API 端任意熱切換，避免多人共用時互洗 VRAM / KV Cache；切換模型須由管理者透過 SSH 執行（例如 `MODEL_PATH=~/inkling/models/<MODEL>.gguf ./scripts/start_server.sh`）。
-- **務必設定 `temperature: 1.0`**：Inkling 2 Mini 針對 `temp=1.0` 最佳化，若呼叫端傳入 `temperature: 0` 或 greedy decoding 容易發生重複迴圈（token loop）。
-- **務必開啟 Flash Attention（`-fa on`）**：搭配 `-ctv q8_0` 壓縮 KV Cache 時為必要參數，並確保 32K context 下 VRAM 控制在 14.5 GiB 以內。
-- **勿將大型模型權重（`.gguf`）或二進位壓縮檔（`.tar.gz`）提交至本 Repo**。
+為了兼顧「最聰明」與「多人同時順暢使用」，主機上已備妥兩套各有專長的模型，由管理者依團隊需求切換：
+
+| 模型模式 | 專長領域 | 支援功能 | 實測速度 | 顯卡使用量 |
+|---|---|---|---|---|
+| **Inkling 2 Mini** *(預設主力)* | 寫程式、複雜問題分析、工程除錯 | 文字對話、程式碼附件、**圖片辨識** | **101.7 tok/s** | `14.3 GB / 16 GB`（單人深度運算） |
+| **Qwen3-8B** *(中文高速)* | 繁體中文撰寫、文件摘要、日常問答 | 文字對話、檔案附件、**4 人同時併發** | **133.5 tok/s** | `7.5 GB / 16 GB`（高餘裕低負載） |
+
+> **為什麼採「管理者切換」而非網頁隨意切換？**  
+> 單張 16GB 顯卡同一時間載入一套主力模型效能最佳。採用**模式 1（單模型鎖定）**由管理者統一切換，可避免 A 同事正在分析資料時，被 B 同事在網頁誤切模型而中斷工作。
 
 ---
 
-## 文件索引
+## 如何使用？
 
-- [原始部署規劃](docs/original-plan.md)
-- [gstack 審查後部署計畫](docs/deployment-plan.md)
-- [各階段實機驗證紀錄](docs/verification-log.md)
-- [啟動腳本](scripts/start_server.sh)
+### 給一般同仁（免安裝任何軟體）
+1. 確認電腦已連上 **WeForce 公司內網**。
+2. 打開瀏覽器，輸入網址：`http://<主機IP>:8080/`
+3. 即可開始對話；點擊輸入框旁的 **「📎 附件」** 或直接將**文字檔、程式碼、圖片**拖進視窗，就能請 AI 協助閱讀與分析。
+
+### 給工程師（串接開發工具）
+- 提供標準 **OpenAI 相容 API**：`http://<主機IP>:8080/v1`（API Key 欄位任意填寫即可）。
+- 健康狀態檢查：`GET http://<主機IP>:8080/health`
+- **使用 Inkling 2 Mini 時請注意**：呼叫端請將 `temperature` 設為 **`1.0`**（網頁介面已自動預設完成），可避免模型進入重複字句迴圈。
+
+### 給系統管理者（切換模型）
+透過 SSH 登入 5070Ti 主機後，執行一行指令即可切換（約 5 秒完成）：
+
+```bash
+# 切換至預設主力：Inkling 2 Mini（含看圖功能）
+~/inkling/switch_model.sh inkling
+
+# 切換至中文高速：Qwen3-8B（支援 4 人同時查詢）
+~/inkling/switch_model.sh qwen3
+```
+
+---
+
+## 主機硬體規格與驗收狀態
+
+- **部署狀態**：**已上線並完成完整驗收**（含重開機自動恢復測試）。
+- **硬體配置**：Intel Core Ultra 7 265K（20 核心）/ NVIDIA RTX 5070 Ti（16GB GDDR7）/ 96GB 系統記憶體 / 1.8TB NVMe SSD。
+- **網路安全**：服務僅在內部區域網路提供，不對公網裸露；未來若移至正式 WeForce 網域，服務會自動套用新配發的內網 IP，無需修改設定。
+
+---
+
+## 技術文件索引（供工程團隊維護查閱）
+
+- [原始架構規劃](docs/original-plan.md)
+- [gstack 審查與優化後部署計畫](docs/deployment-plan.md)
+- [各階段實機驗收與效能實測紀錄](docs/verification-log.md)
+- [管理者模型切換腳本](scripts/switch_model.sh) / [基礎啟動腳本](scripts/start_server.sh)
