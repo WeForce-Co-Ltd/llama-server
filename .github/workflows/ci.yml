@@ -1,0 +1,32 @@
+# 2026-12-03 Gemini CLI: Lightweight CI for bash script syntax checks and guard_proxy unit tests
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check shell scripts syntax (bash -n)
+        run: |
+          for f in scripts/*.sh; do
+            echo "Checking $f"
+            bash -n "$f"
+          done
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: pip install fastapi httpx pytest
+
+      - name: Run Guard Proxy unit tests
+        run: pytest -v tests/
