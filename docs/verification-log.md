@@ -32,3 +32,12 @@ All three files downloaded cleanly into `~/inkling/models/` using auto-resuming 
 - Deployed zero-dependency offline Web UI at `~/inkling/public/index.html` (`--path ~/inkling/public`), verified `HTTP/1.1 200 OK` on port `8080`.
 - Supports real-time streaming, collapsible reasoning, live `tok/s`, and drag-and-drop text/code/image attachments.
 - Admin-only Mode 1 switching via `~/inkling/switch_model.sh {inkling|qwen3}`.
+
+## Stage 6 — Open WebUI Deployment for Excel/PDF/Word & RAG (PASSED — 2026-12-03)
+- Installed via `uv` + isolated Python `3.11.18` venv (`~/open-webui/venv`) with **CPU-only PyTorch**, `open-webui`, `openpyxl`, `xlrd`, and `xlsxwriter`.
+- Launch script `~/open-webui/start_webui.sh` enforces `CUDA_VISIBLE_DEVICES=""`, `OPENAI_API_BASE_URL=http://127.0.0.1:8080/v1`, `ENABLE_OLLAMA_API=false`, `DATA_DIR=$HOME/open-webui/data`, port `3000`.
+- **Verified Results**:
+  - `HEAD http://127.0.0.1:3000/` → `HTTP/1.1 200 OK` (`uvicorn`)
+  - `GET http://127.0.0.1:8080/health` → `{"status":"ok"}`
+  - **VRAM impact**: `7,429 MiB` vs `7,425 MiB` before launch (**~0 MiB VRAM overhead**)
+  - **RAM impact**: `3.8 GiB` total system used (`89 GiB` available out of `93 GiB`)
