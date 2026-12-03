@@ -11,7 +11,7 @@
 | **資安與機密保護** | 100% 在公司內部主機運算，機密文件、程式碼與截圖**不會上傳至任何外部雲端**。 |
 | **零持續訂閱成本** | 採用開源模型與現有單張 RTX 5070 Ti 顯卡，**無按量計費的雲端 API 帳單**。 |
 | **極速即時回應** | 實測生成速度達 **100 – 133 tok/s**（約為人類閱讀速度的 **5–10 倍**），打字機串流幾乎零等待。 |
-| **多元使用方式** | 同仁可直接用**網頁聊天（支援上傳程式碼與圖片）**，工程師也能直接串接 IDE 開發工具。 |
+| **多元使用方式** | 內建 **Open WebUI（完整版 ChatGPT 介面，支援上傳 Excel / PDF / Word / 圖片與帳號管理）**，工程師也能直接串接 IDE 開發工具。 |
 
 ---
 
@@ -19,11 +19,12 @@
 
 ```mermaid
 flowchart LR
-    U1["同仁瀏覽器<br/>(網頁聊天 / 上傳檔案與圖片)"] --> S["WeForce 內部 AI 主機 (5070Ti)<br/>Port 8080 · 僅限內網存取"]
+    U1["同仁瀏覽器<br/>(Open WebUI · Port 3000)<br/>Excel / PDF / Word / 圖片 / 帳號管理"] --> W["Open WebUI (純 CPU 運行)<br/>0 MB 顯卡佔用 · 內建文件檢索 RAG"]
+    W --> S["llama-server (Port 8080)<br/>OpenAI 相容引擎 · 僅限內網"]
     U2["工程師開發工具<br/>(Cursor / Cline / Python)"] --> S
     S --> G["NVIDIA RTX 5070 Ti (16GB)<br/>全速 GPU 運算 · 資料不出內網"]
     G --> M1["模式 A：Inkling 2 Mini<br/>(寫程式 / 深度推理 / 看圖)"]
-    G --> M2["模式 B：Qwen3-8B<br/>(繁體中文對話 / 多人同時使用)"]
+    G --> M2["模式 B：Qwen3-8B<br/>(繁體中文對話 / 4 人同時使用)"]
 ```
 
 ---
@@ -46,8 +47,10 @@ flowchart LR
 
 ### 給一般同仁（免安裝任何軟體）
 1. 確認電腦已連上 **WeForce 公司內網**。
-2. 打開瀏覽器，輸入網址：`http://<主機IP>:8080/`
-3. 即可開始對話；點擊輸入框旁的 **「📎 附件」** 或直接將**文字檔、程式碼、圖片**拖進視窗，就能請 AI 協助閱讀與分析。
+2. 打開瀏覽器，依需求進入任一入口：
+   - **完整辦公介面（推薦，支援 Excel / PDF / Word / 圖片與歷史對話保存）**：`http://<主機IP>:3000/`（Open WebUI，首次登入需註冊帳號，由管理員審核開通）
+   - **免登入輕量快聊版（文字 / 程式碼 / 圖片）**：`http://<主機IP>:8080/`
+3. 即可開始對話；直接將 **Excel 報表、PDF、Word、程式碼或截圖**拖進視窗，就能請 AI 協助閱讀、摘要與分析。
 
 ### 給工程師（串接開發工具）
 - 提供標準 **OpenAI 相容 API**：`http://<主機IP>:8080/v1`（API Key 欄位任意填寫即可）。
@@ -80,4 +83,4 @@ flowchart LR
 - [原始架構規劃](docs/original-plan.md)
 - [gstack 審查與優化後部署計畫](docs/deployment-plan.md)
 - [各階段實機驗收與效能實測紀錄](docs/verification-log.md)
-- [管理者模型切換腳本](scripts/switch_model.sh) / [基礎啟動腳本](scripts/start_server.sh)
+- [管理者模型切換腳本](scripts/switch_model.sh) / [Open WebUI 啟動腳本](scripts/start_webui.sh) / [基礎啟動腳本](scripts/start_server.sh)
