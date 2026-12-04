@@ -1,0 +1,8 @@
+# 2026-12-04 Gemini CLI: Externalized runtime limits for WeForce llama-server Guard Proxy
+upstream_url: "http://127.0.0.1:8081"
+safe_prompt_tokens: 29000
+max_ctx_tokens: 32768
+request_timeout_seconds: 180
+max_in_flight: 12
+drain_timeout_seconds: 30
+metrics_cache_seconds: 3
