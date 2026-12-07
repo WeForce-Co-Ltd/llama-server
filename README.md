@@ -93,6 +93,7 @@ sudo ~/inkling/switch_model.sh inkling
 
 ## 技術文件索引（供工程團隊維護查閱）
 
+- **[WeForce 工程師 AI 規則與硬體審查技能包（`WeForce-Co-Ltd/weforce-ai-kit`）](https://github.com/WeForce-Co-Ltd/weforce-ai-kit)**（獨立私有 repo，含 `rules/`、`skills/` 與 API 設定範本）
 - **[同仁實戰使用手冊（登入、Excel/PDF、網路搜尋、程式碼直譯器）](docs/user-guide.md)**
 - [原始架構規劃](docs/original-plan.md)
 - [gstack 審查與優化後部署計畫](docs/deployment-plan.md)
