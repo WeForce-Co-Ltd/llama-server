@@ -2,9 +2,12 @@
 # 2026-12-04 Gemini CLI: Lean Guard Proxy with YAML config, privacy-safe JSON logs, /admin/metrics,
 # client-disconnect cancellation, and localhost-only drain/ready endpoints for safe model switching.
 import asyncio
+from collections import OrderedDict
+import hashlib
 import json
 import logging
 import os
+import re
 import subprocess
 import time
 import uuid
@@ -23,6 +26,14 @@ DEFAULTS: dict[str, Any] = {
     "max_in_flight": 12,
     "drain_timeout_seconds": 30,
     "metrics_cache_seconds": 3,
+    # 2026-12-07 Gemini CLI: Two-stage pre-compact warning & cached auto-compact settings
+    "compact_enabled": True,
+    "compact_warn_tokens": 23000,
+    "compact_trigger_tokens": 26000,
+    "compact_keep_recent": 6,
+    "compact_cache_size": 128,
+    "compact_timeout_seconds": 45,
+    "compact_max_tokens": 1024,
 }
 
 
@@ -49,7 +60,9 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
                 k = k.strip()
                 v = v.strip().strip('"').strip("'")
                 if k in cfg:
-                    if isinstance(DEFAULTS[k], int):
+                    if isinstance(DEFAULTS[k], bool):
+                        cfg[k] = v.lower() in ("1", "true", "yes", "on")
+                    elif isinstance(DEFAULTS[k], int):
                         cfg[k] = int(v)
                     else:
                         cfg[k] = v
@@ -69,10 +82,34 @@ TOO_LONG_MSG = (
     "3. 若是長篇 PDF，請分段提問或先擷取重點章節。"
 )
 
-TRUNCATED_SUFFIX = (
+TRUNCATED_SUFFIX_TMPL = (
     "\n\n---\n"
-    "⚠️ **【系統提示】** 回覆因達到地端主機單次長度上限（32K tokens）而提前中斷。"
+    "⚠️ **【系統提示】** 回覆因達到地端主機單次長度上限（{limit:,} tokens）而提前中斷。"
     "您可以輸入「**繼續**」，或開啟新對話並精簡附件內容。"
+)
+
+# 2026-12-07 Gemini CLI: User-facing pre-compact warning and post-compact transparency notices
+PRE_COMPACT_WARN_TMPL = (
+    "\n\n---\n"
+    "💡 **【上下文提醒】** 目前對話已使用約 **{tokens:,} / {limit:,} tokens（{pct}%）**。"
+    "接近上限時系統將自動壓縮早期對話；若需保留全部原始細節，建議先整理重點或開新對話。"
+)
+
+COMPACT_DONE_PREFIX_TMPL = (
+    "🗜️ **【已自動壓縮早期對話】** 已將較早的 **{old_count} 則**對話濃縮為摘要"
+    "（**{old_tokens:,} → {new_tokens:,} tokens**），完整保留最近 **{kept_count} 則**對話。"
+    "{extra}\n\n---\n\n"
+)
+
+COMPACT_SYSTEM_PROMPT = (
+    "你是專業的對話紀錄壓縮助手。請將以下早期對話濃縮成精簡的繁體中文重點摘要，"
+    "務必保留：已確認的結論、關鍵數據/料號/檔名、程式碼架構與未解決問題；"
+    "略過寒暄與已作廢的草稿。直接輸出條列摘要，不要加開場白。"
+)
+
+_GUARD_NOTICE_RE = re.compile(
+    r"(?:\n\n---\n💡 \*\*【上下文提醒】\*\*[^\n]*|🗜️ \*\*【已自動壓縮早期對話】\*\*.*?\n\n---\n\n)",
+    re.S,
 )
 
 DRAINING_MSG = (
@@ -106,9 +143,15 @@ class ProxyState:
             "draining_rejected": 0,
             "overloaded_rejected": 0,
             "errors": 0,
+            "pre_compact_warned": 0,
+            "compacted": 0,
+            "compact_cache_hits": 0,
+            "compact_fallbacks": 0,
         }
         self._hw_cache_ts: float = 0.0
         self._hw_cache: dict[str, Any] = {}
+        # In-memory LRU cache for older-prefix summaries (never written to disk for privacy)
+        self.compact_cache: OrderedDict[str, str] = OrderedDict()
 
     def record(self, req_id: str, model: str, stream: bool, est_tokens: int, t0: float, outcome: str) -> None:
         self.counters[outcome] = self.counters.get(outcome, 0) + 1
@@ -226,6 +269,126 @@ async def _estimate_tokens(messages) -> int:
     return int(len(text) / 1.2)
 
 
+# 2026-12-07 Gemini CLI: Auto-compact helpers (strip old notices, replace base64 images, LRU cache, fail-safe fallback)
+def _strip_guard_notices(text: str) -> str:
+    return _GUARD_NOTICE_RE.sub("", text).strip()
+
+
+def _serialize_older_messages(older: list[dict[str, Any]]) -> str:
+    lines: list[str] = []
+    for m in older:
+        role = m.get("role", "user")
+        c = m.get("content", "")
+        if isinstance(c, str):
+            cleaned = _strip_guard_notices(c)
+        elif isinstance(c, list):
+            parts = []
+            for item in c:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("type") == "text":
+                    parts.append(_strip_guard_notices(item.get("text", "")))
+                elif item.get("type") == "image_url":
+                    parts.append("[早期上傳圖片]")
+            cleaned = " ".join(p for p in parts if p)
+        else:
+            cleaned = ""
+        if cleaned:
+            lines.append(f"[{role}] {cleaned}")
+    return "\n".join(lines)
+
+
+def _split_system_and_convo(messages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    system_msgs: list[dict[str, Any]] = []
+    convo_msgs: list[dict[str, Any]] = []
+    leading_sys = True
+    for m in messages or []:
+        if leading_sys and m.get("role") == "system":
+            system_msgs.append(m)
+        else:
+            leading_sys = False
+            convo_msgs.append(m)
+    return system_msgs, convo_msgs
+
+
+async def _compact_messages(
+    messages: list[dict[str, Any]],
+    model: str,
+    est_tokens: int,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    keep_recent = max(2, int(CONFIG["compact_keep_recent"]))
+    system_msgs, convo_msgs = _split_system_and_convo(messages)
+    if len(convo_msgs) <= keep_recent:
+        return messages, None
+
+    older = convo_msgs[:-keep_recent]
+    recent = convo_msgs[-keep_recent:]
+    older_text = _serialize_older_messages(older)
+    if not older_text:
+        return messages, None
+
+    cache_key = hashlib.sha256(older_text.encode("utf-8")).hexdigest()
+    cache_hit = False
+    fallback = False
+    summary = ""
+
+    if cache_key in state.compact_cache:
+        state.compact_cache.move_to_end(cache_key)
+        summary = state.compact_cache[cache_key]
+        cache_hit = True
+        state.counters["compact_cache_hits"] = state.counters.get("compact_cache_hits", 0) + 1
+    else:
+        try:
+            # Cap raw transcript sent to summarizer to avoid exceeding context during summarization
+            transcript_excerpt = older_text[-48000:]
+            r = await client.post(
+                "/v1/chat/completions",
+                json={
+                    "model": model,
+                    "stream": False,
+                    "temperature": 0.2,
+                    "max_tokens": int(CONFIG["compact_max_tokens"]),
+                    "messages": [
+                        {"role": "system", "content": COMPACT_SYSTEM_PROMPT},
+                        {"role": "user", "content": transcript_excerpt},
+                    ],
+                },
+                timeout=float(CONFIG["compact_timeout_seconds"]),
+            )
+            if r.status_code == 200:
+                choices = r.json().get("choices") or []
+                if choices:
+                    summary = (choices[0].get("message", {}).get("content") or "").strip()
+        except Exception:
+            summary = ""
+
+        if not summary:
+            fallback = True
+            state.counters["compact_fallbacks"] = state.counters.get("compact_fallbacks", 0) + 1
+            summary = f"[系統降級備註：自動摘要逾時或失敗，已略過較早的 {len(older)} 則對話，僅保留最近 {len(recent)} 則完整紀錄。]"
+        else:
+            cache_limit = max(1, int(CONFIG["compact_cache_size"]))
+            state.compact_cache[cache_key] = summary
+            while len(state.compact_cache) > cache_limit:
+                state.compact_cache.popitem(last=False)
+
+    summary_msg = {
+        "role": "system",
+        "content": f"【早期對話摘要（共 {len(older)} 則）】\n{summary}",
+    }
+    compacted_messages = system_msgs + [summary_msg] + recent
+    new_est = await _estimate_tokens(compacted_messages)
+    state.counters["compacted"] = state.counters.get("compacted", 0) + 1
+    return compacted_messages, {
+        "old_count": len(older),
+        "kept_count": len(recent),
+        "old_tokens": est_tokens,
+        "new_tokens": new_est,
+        "cache_hit": cache_hit,
+        "fallback": fallback,
+    }
+
+
 def _make_notice_response(model: str, msg: str, stream: bool):
     cid = f"chatcmpl-guard-{uuid.uuid4().hex[:12]}"
     now = int(time.time())
@@ -277,6 +440,11 @@ async def admin_metrics():
             "max_ctx_tokens": CONFIG["max_ctx_tokens"],
             "max_in_flight": CONFIG["max_in_flight"],
             "request_timeout_seconds": CONFIG["request_timeout_seconds"],
+            "compact_enabled": CONFIG["compact_enabled"],
+            "compact_warn_tokens": CONFIG["compact_warn_tokens"],
+            "compact_trigger_tokens": CONFIG["compact_trigger_tokens"],
+            "compact_keep_recent": CONFIG["compact_keep_recent"],
+            "compact_cache_entries": len(state.compact_cache),
         },
         "hardware": state.get_hardware_snapshot(),
     })
@@ -312,13 +480,49 @@ async def chat_completions(request: Request):
         state.record(req_id, model, stream, 0, t0, "overloaded_rejected")
         return _make_notice_response(model, OVERLOADED_MSG, stream)
 
-    est = await _estimate_tokens(body.get("messages", []))
+    messages = body.get("messages", [])
+    est = await _estimate_tokens(messages)
     safe_limit = CONFIG["safe_prompt_tokens"]
     max_ctx = CONFIG["max_ctx_tokens"]
+    compact_info: dict[str, Any] | None = None
+    pre_compact_warn = ""
+    compact_prefix = ""
+
+    # 2026-12-07 Gemini CLI: Two-stage context management (auto-compact at trigger, soft warning at warn threshold)
+    if CONFIG["compact_enabled"]:
+        _, convo_msgs = _split_system_and_convo(messages)
+        if est >= CONFIG["compact_trigger_tokens"] and len(convo_msgs) > CONFIG["compact_keep_recent"]:
+            state.in_flight += 1
+            try:
+                compacted_msgs, compact_info = await _compact_messages(messages, model, est)
+            finally:
+                state.in_flight = max(0, state.in_flight - 1)
+            if compact_info is not None:
+                body = dict(body)
+                body["messages"] = compacted_msgs
+                est = compact_info["new_tokens"]
+                extra = "（摘要降級模式）" if compact_info["fallback"] else ""
+                compact_prefix = COMPACT_DONE_PREFIX_TMPL.format(
+                    old_count=compact_info["old_count"],
+                    kept_count=compact_info["kept_count"],
+                    old_tokens=compact_info["old_tokens"],
+                    new_tokens=compact_info["new_tokens"],
+                    extra=extra,
+                )
+        elif (
+            CONFIG["compact_warn_tokens"] <= est < CONFIG["compact_trigger_tokens"]
+            and len(convo_msgs) >= 4
+        ):
+            pct = min(99, round(est * 100 / max(1, max_ctx)))
+            pre_compact_warn = PRE_COMPACT_WARN_TMPL.format(tokens=est, limit=max_ctx, pct=pct)
+            state.counters["pre_compact_warned"] = state.counters.get("pre_compact_warned", 0) + 1
+
     if est > safe_limit:
         state.record(req_id, model, stream, est, t0, "blocked_too_long")
         msg = TOO_LONG_MSG.format(tokens=est, safe=safe_limit, limit=max_ctx)
         return _make_notice_response(model, msg, stream)
+
+    truncated_suffix = TRUNCATED_SUFFIX_TMPL.format(limit=max_ctx)
 
     if not stream:
         state.in_flight += 1
@@ -332,10 +536,15 @@ async def chat_completions(request: Request):
                 data = r.json()
                 truncated = False
                 for ch in data.get("choices", []):
+                    c = ch.get("message", {}).get("content") or ""
+                    if compact_prefix:
+                        c = compact_prefix + c
                     if ch.get("finish_reason") == "length":
-                        c = ch.get("message", {}).get("content") or ""
-                        ch["message"]["content"] = c + TRUNCATED_SUFFIX
+                        c = c + truncated_suffix
                         truncated = True
+                    elif pre_compact_warn:
+                        c = c + pre_compact_warn
+                    ch["message"]["content"] = c
                 state.record(req_id, model, False, est, t0, "truncated" if truncated else "ok")
                 return JSONResponse(data)
             state.record(req_id, model, False, est, t0, "errors")
@@ -353,6 +562,16 @@ async def chat_completions(request: Request):
         state.in_flight += 1
         outcome = "ok"
         try:
+            # Emit post-compact notice immediately as first SSE chunk so UI never hangs blank
+            if compact_prefix:
+                cid = f"chatcmpl-guard-{uuid.uuid4().hex[:12]}"
+                now = int(time.time())
+                p_chunk = {
+                    "id": cid, "object": "chat.completion.chunk", "created": now, "model": model,
+                    "choices": [{"index": 0, "delta": {"role": "assistant", "content": compact_prefix}, "finish_reason": None}],
+                }
+                yield f"data: {json.dumps(p_chunk, ensure_ascii=False)}\n\n"
+
             async with client.stream("POST", "/v1/chat/completions", json=body) as r:
                 if r.status_code == 400:
                     err_text = (await r.aread()).decode("utf-8", errors="ignore")
@@ -384,16 +603,27 @@ async def chat_completions(request: Request):
                         try:
                             j = json.loads(line[6:])
                             choices = j.get("choices") or []
-                            if choices and choices[0].get("finish_reason") == "length":
-                                outcome = "truncated"
-                                warn_chunk = {
-                                    "id": j.get("id", "chatcmpl-guard"),
-                                    "object": "chat.completion.chunk",
-                                    "created": j.get("created", int(time.time())),
-                                    "model": j.get("model", model),
-                                    "choices": [{"index": 0, "delta": {"content": TRUNCATED_SUFFIX}, "finish_reason": None}],
-                                }
-                                yield f"data: {json.dumps(warn_chunk, ensure_ascii=False)}\n\n"
+                            if choices:
+                                fr = choices[0].get("finish_reason")
+                                if fr == "length":
+                                    outcome = "truncated"
+                                    warn_chunk = {
+                                        "id": j.get("id", "chatcmpl-guard"),
+                                        "object": "chat.completion.chunk",
+                                        "created": j.get("created", int(time.time())),
+                                        "model": j.get("model", model),
+                                        "choices": [{"index": 0, "delta": {"content": truncated_suffix}, "finish_reason": None}],
+                                    }
+                                    yield f"data: {json.dumps(warn_chunk, ensure_ascii=False)}\n\n"
+                                elif fr == "stop" and pre_compact_warn:
+                                    warn_chunk = {
+                                        "id": j.get("id", "chatcmpl-guard"),
+                                        "object": "chat.completion.chunk",
+                                        "created": j.get("created", int(time.time())),
+                                        "model": j.get("model", model),
+                                        "choices": [{"index": 0, "delta": {"content": pre_compact_warn}, "finish_reason": None}],
+                                    }
+                                    yield f"data: {json.dumps(warn_chunk, ensure_ascii=False)}\n\n"
                         except Exception:
                             pass
                     yield line + "\n"

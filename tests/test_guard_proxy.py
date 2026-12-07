@@ -37,6 +37,7 @@ class _FakeStreamCtx:
 def client():
     guard_proxy.state.draining = False
     guard_proxy.state.in_flight = 0
+    guard_proxy.state.compact_cache.clear()
     for k in guard_proxy.state.counters:
         guard_proxy.state.counters[k] = 0
     return TestClient(guard_proxy.app)
@@ -53,6 +54,9 @@ def test_load_config_reads_yaml(tmp_path):
 
 
 def test_oversized_prompt_non_stream_blocked_before_gpu(client, monkeypatch):
+    monkeypatch.setitem(guard_proxy.CONFIG, "safe_prompt_tokens", 29000)
+    monkeypatch.setitem(guard_proxy.CONFIG, "max_ctx_tokens", 32768)
+
     async def fake_post(url, **kwargs):
         if url == "/tokenize":
             return httpx.Response(200, json={"tokens": [1] * 35000})
@@ -72,6 +76,9 @@ def test_oversized_prompt_non_stream_blocked_before_gpu(client, monkeypatch):
 
 
 def test_oversized_prompt_stream_returns_valid_sse(client, monkeypatch):
+    monkeypatch.setitem(guard_proxy.CONFIG, "safe_prompt_tokens", 29000)
+    monkeypatch.setitem(guard_proxy.CONFIG, "max_ctx_tokens", 32768)
+
     async def fake_post(url, **kwargs):
         if url == "/tokenize":
             return httpx.Response(200, json={"tokens": [1] * 31000})
@@ -223,3 +230,258 @@ def test_admin_metrics_endpoint_returns_structured_snapshot(client):
     assert "counters" in data
     assert "config" in data
     assert "hardware" in data
+    assert "compact_enabled" in data["config"]
+
+
+# 2026-12-07 Gemini CLI: Unit tests for two-stage pre-compact warning & cached auto-compact
+def _make_convo(n_turns: int, body_len: int = 2000) -> list[dict]:
+    msgs = [{"role": "system", "content": "You are a helpful assistant."}]
+    for i in range(n_turns):
+        msgs.append({"role": "user", "content": f"U{i}: " + ("a" * body_len)})
+        msgs.append({"role": "assistant", "content": f"A{i}: " + ("b" * body_len)})
+    return msgs
+
+
+def test_pre_compact_soft_warning_appended_without_calling_summarizer(client, monkeypatch):
+    # Why: between compact_warn_tokens (70%) and compact_trigger_tokens (80%), warn the user without extra latency.
+    calls = []
+
+    async def fake_post(url, **kwargs):
+        calls.append(url)
+        if url == "/tokenize":
+            return httpx.Response(200, json={"tokens": [1] * 46500})
+        return httpx.Response(200, json={
+            "id": "cmpl-warn",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "一般回覆"}, "finish_reason": "stop"}],
+        })
+
+    monkeypatch.setattr(guard_proxy.client, "post", fake_post)
+    monkeypatch.setitem(guard_proxy.CONFIG, "max_ctx_tokens", 65536)
+    monkeypatch.setitem(guard_proxy.CONFIG, "safe_prompt_tokens", 58000)
+    monkeypatch.setitem(guard_proxy.CONFIG, "compact_warn_tokens", 45500)
+    monkeypatch.setitem(guard_proxy.CONFIG, "compact_trigger_tokens", 52000)
+
+    resp = client.post("/v1/chat/completions", json={
+        "model": "qwen4-35b-a3b",
+        "stream": False,
+        "messages": _make_convo(4, body_len=2000),
+    })
+    assert resp.status_code == 200
+    content = resp.json()["choices"][0]["message"]["content"]
+    assert content.startswith("一般回覆")
+    assert "上下文提醒" in content
+    assert "46,500 / 65,536" in content
+    assert calls.count("/v1/chat/completions") == 1  # No summarizer call
+    assert guard_proxy.state.counters["pre_compact_warned"] == 1
+    assert guard_proxy.state.counters["compacted"] == 0
+
+
+def test_auto_compact_non_stream_summarizes_older_and_prepends_notice(client, monkeypatch):
+    # Why: at >= compact_trigger_tokens with > keep_recent messages, compress older messages and notify user clearly.
+    seen_payloads = []
+    tokenize_calls = {"n": 0}
+
+    async def fake_post(url, **kwargs):
+        if url == "/tokenize":
+            tokenize_calls["n"] += 1
+            # First call: original 53,500 tokens; second call after compact: 11,500 tokens
+            n_toks = 53500 if tokenize_calls["n"] == 1 else 11500
+            return httpx.Response(200, json={"tokens": [1] * n_toks})
+        payload = kwargs["json"]
+        seen_payloads.append(payload)
+        if len(seen_payloads) == 1:
+            return httpx.Response(200, json={
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "• 結論：已確認料號 A-100"}, "finish_reason": "stop"}],
+            })
+        return httpx.Response(200, json={
+            "id": "cmpl-after-compact",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "正式回答內容"}, "finish_reason": "stop"}],
+        })
+
+    monkeypatch.setattr(guard_proxy.client, "post", fake_post)
+    monkeypatch.setitem(guard_proxy.CONFIG, "max_ctx_tokens", 65536)
+    monkeypatch.setitem(guard_proxy.CONFIG, "safe_prompt_tokens", 58000)
+    monkeypatch.setitem(guard_proxy.CONFIG, "compact_trigger_tokens", 52000)
+    monkeypatch.setitem(guard_proxy.CONFIG, "compact_keep_recent", 6)
+
+    resp = client.post("/v1/chat/completions", json={
+        "model": "qwen4-35b-a3b",
+        "stream": False,
+        "messages": _make_convo(5, body_len=2000),  # 10 convo msgs -> 4 older + 6 recent
+    })
+    assert resp.status_code == 200
+    content = resp.json()["choices"][0]["message"]["content"]
+    assert "已自動壓縮早期對話" in content
+    assert "4 則" in content
+    assert "53,500 → 11,500" in content
+    assert content.endswith("正式回答內容")
+    # Second upstream call must have 1 original system + 1 summary system + 6 recent = 8 messages
+    assert len(seen_payloads) == 2
+    assert len(seen_payloads[1]["messages"]) == 8
+    assert "料號 A-100" in seen_payloads[1]["messages"][1]["content"]
+    assert guard_proxy.state.counters["compacted"] == 1
+
+
+def test_auto_compact_stream_yields_notice_chunk_before_answer(client, monkeypatch):
+    # Why: in SSE streaming mode, emit the compact notice immediately before model answer chunks.
+    tokenize_calls = {"n": 0}
+
+    async def fake_post(url, **kwargs):
+        if url == "/tokenize":
+            tokenize_calls["n"] += 1
+            return httpx.Response(200, json={"tokens": [1] * (54000 if tokenize_calls["n"] == 1 else 10000)})
+        return httpx.Response(200, json={
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "• 壓縮摘要"}, "finish_reason": "stop"}],
+        })
+
+    c1 = json.dumps({"id": "c1", "choices": [{"index": 0, "delta": {"content": "串流正式回答"}, "finish_reason": None}]}, ensure_ascii=False)
+    c2 = json.dumps({"id": "c1", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+    monkeypatch.setattr(guard_proxy.client, "post", fake_post)
+    monkeypatch.setattr(guard_proxy.client, "stream", lambda method, url, **kwargs: _FakeStreamCtx(200, [f"data: {c1}", "", f"data: {c2}", "", "data: [DONE]", ""]))
+    monkeypatch.setitem(guard_proxy.CONFIG, "max_ctx_tokens", 65536)
+    monkeypatch.setitem(guard_proxy.CONFIG, "safe_prompt_tokens", 58000)
+    monkeypatch.setitem(guard_proxy.CONFIG, "compact_trigger_tokens", 52000)
+    monkeypatch.setitem(guard_proxy.CONFIG, "compact_keep_recent", 6)
+
+    resp = client.post("/v1/chat/completions", json={
+        "model": "qwen4-35b-a3b",
+        "stream": True,
+        "messages": _make_convo(5, body_len=2000),
+    })
+    assert resp.status_code == 200
+    assert resp.text.index("已自動壓縮早期對話") < resp.text.index("串流正式回答")
+    assert "data: [DONE]" in resp.text
+
+
+def test_auto_compact_lru_cache_hits_on_same_prefix(client, monkeypatch):
+    # Why: Open WebUI resends full history every turn; LRU cache prevents re-summarizing the same older prefix.
+    summarizer_calls = {"n": 0}
+
+    async def fake_post(url, **kwargs):
+        if url == "/tokenize":
+            text = kwargs["json"]["content"]
+            return httpx.Response(200, json={"tokens": [1] * (53000 if "早期對話摘要" not in text else 12000)})
+        payload = kwargs["json"]
+        if payload["messages"][0]["content"] == guard_proxy.COMPACT_SYSTEM_PROMPT:
+            summarizer_calls["n"] += 1
+            return httpx.Response(200, json={
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "• 快取摘要"}, "finish_reason": "stop"}],
+            })
+        return httpx.Response(200, json={
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "OK"}, "finish_reason": "stop"}],
+        })
+
+    monkeypatch.setattr(guard_proxy.client, "post", fake_post)
+    monkeypatch.setitem(guard_proxy.CONFIG, "max_ctx_tokens", 65536)
+    monkeypatch.setitem(guard_proxy.CONFIG, "safe_prompt_tokens", 58000)
+    monkeypatch.setitem(guard_proxy.CONFIG, "compact_trigger_tokens", 52000)
+    monkeypatch.setitem(guard_proxy.CONFIG, "compact_keep_recent", 6)
+
+    msgs = _make_convo(5, body_len=2000)
+    r1 = client.post("/v1/chat/completions", json={"model": "qwen4-35b-a3b", "stream": False, "messages": msgs})
+    r2 = client.post("/v1/chat/completions", json={"model": "qwen4-35b-a3b", "stream": False, "messages": msgs})
+    assert r1.status_code == 200 and r2.status_code == 200
+    assert summarizer_calls["n"] == 1
+    assert guard_proxy.state.counters["compact_cache_hits"] == 1
+
+
+def test_auto_compact_strips_base64_images_in_older_but_keeps_recent_images(client, monkeypatch):
+    # Why: never send old base64 images into summarizer, while preserving recent images untouched.
+    summarizer_input = []
+    final_messages = []
+
+    async def fake_post(url, **kwargs):
+        if url == "/tokenize":
+            text = kwargs["json"]["content"]
+            return httpx.Response(200, json={"tokens": [1] * (53000 if "早期對話摘要" not in text else 12000)})
+        payload = kwargs["json"]
+        if payload["messages"][0]["content"] == guard_proxy.COMPACT_SYSTEM_PROMPT:
+            summarizer_input.append(payload["messages"][1]["content"])
+            return httpx.Response(200, json={
+                "choices": [{"index": 0, "message": {"role": "assistant", "content": "• 含圖片摘要"}, "finish_reason": "stop"}],
+            })
+        final_messages.append(payload["messages"])
+        return httpx.Response(200, json={
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "OK"}, "finish_reason": "stop"}],
+        })
+
+    monkeypatch.setattr(guard_proxy.client, "post", fake_post)
+    monkeypatch.setitem(guard_proxy.CONFIG, "max_ctx_tokens", 65536)
+    monkeypatch.setitem(guard_proxy.CONFIG, "safe_prompt_tokens", 58000)
+    monkeypatch.setitem(guard_proxy.CONFIG, "compact_trigger_tokens", 52000)
+    monkeypatch.setitem(guard_proxy.CONFIG, "compact_keep_recent", 6)
+
+    msgs = _make_convo(5, body_len=2000)
+    msgs[1] = {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "舊圖問題 " + ("x" * 2000)},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,OLD_B64_DATA"}},
+        ],
+    }
+    msgs[-1] = {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "新圖問題"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,RECENT_B64_DATA"}},
+        ],
+    }
+    resp = client.post("/v1/chat/completions", json={"model": "qwen4-35b-a3b", "stream": False, "messages": msgs})
+    assert resp.status_code == 200
+    assert "[早期上傳圖片]" in summarizer_input[0]
+    assert "OLD_B64_DATA" not in summarizer_input[0]
+    assert "RECENT_B64_DATA" in json.dumps(final_messages[0])
+
+
+def test_auto_compact_fallback_when_summarizer_fails(client, monkeypatch):
+    # Why: fail-safe — if summarizer times out or errors, gracefully drop older turns and still answer.
+    async def fake_post(url, **kwargs):
+        if url == "/tokenize":
+            text = kwargs["json"]["content"]
+            return httpx.Response(200, json={"tokens": [1] * (53000 if "早期對話摘要" not in text else 12000)})
+        payload = kwargs["json"]
+        if payload["messages"][0]["content"] == guard_proxy.COMPACT_SYSTEM_PROMPT:
+            raise httpx.ReadTimeout("summarizer timed out")
+        return httpx.Response(200, json={
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "降級後正常回答"}, "finish_reason": "stop"}],
+        })
+
+    monkeypatch.setattr(guard_proxy.client, "post", fake_post)
+    monkeypatch.setitem(guard_proxy.CONFIG, "max_ctx_tokens", 65536)
+    monkeypatch.setitem(guard_proxy.CONFIG, "safe_prompt_tokens", 58000)
+    monkeypatch.setitem(guard_proxy.CONFIG, "compact_trigger_tokens", 52000)
+    monkeypatch.setitem(guard_proxy.CONFIG, "compact_keep_recent", 6)
+
+    resp = client.post("/v1/chat/completions", json={
+        "model": "qwen4-35b-a3b",
+        "stream": False,
+        "messages": _make_convo(5, body_len=2000),
+    })
+    assert resp.status_code == 200
+    content = resp.json()["choices"][0]["message"]["content"]
+    assert "摘要降級模式" in content
+    assert content.endswith("降級後正常回答")
+    assert guard_proxy.state.counters["compact_fallbacks"] == 1
+
+
+def test_single_huge_message_not_compacted_still_blocked(client, monkeypatch):
+    # Why: a single huge Excel/PDF upload has no older history to compact and must still be blocked cleanly.
+    async def fake_post(url, **kwargs):
+        if url == "/tokenize":
+            return httpx.Response(200, json={"tokens": [1] * 62000})
+        raise AssertionError("Upstream should not be called for single oversized message")
+
+    monkeypatch.setattr(guard_proxy.client, "post", fake_post)
+    monkeypatch.setitem(guard_proxy.CONFIG, "max_ctx_tokens", 65536)
+    monkeypatch.setitem(guard_proxy.CONFIG, "safe_prompt_tokens", 58000)
+    monkeypatch.setitem(guard_proxy.CONFIG, "compact_trigger_tokens", 52000)
+
+    resp = client.post("/v1/chat/completions", json={
+        "model": "qwen4-35b-a3b",
+        "stream": False,
+        "messages": [{"role": "user", "content": "z" * 20000}],
+    })
+    assert resp.status_code == 200
+    assert "內容或附件過長" in resp.json()["choices"][0]["message"]["content"]
+    assert guard_proxy.state.counters["compacted"] == 0
+    assert guard_proxy.state.counters["blocked_too_long"] == 1

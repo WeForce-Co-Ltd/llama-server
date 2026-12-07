@@ -1,8 +1,15 @@
-# 2026-12-04 Gemini CLI: Externalized runtime limits for WeForce llama-server Guard Proxy
+# 2026-12-07 Gemini CLI: Externalized runtime limits (64K Qwen4 + two-stage auto-compact) for WeForce llama-server Guard Proxy
 upstream_url: "http://127.0.0.1:8081"
-safe_prompt_tokens: 29000
-max_ctx_tokens: 32768
+safe_prompt_tokens: 58000
+max_ctx_tokens: 65536
 request_timeout_seconds: 180
 max_in_flight: 12
 drain_timeout_seconds: 30
 metrics_cache_seconds: 3
+compact_enabled: true
+compact_warn_tokens: 45500
+compact_trigger_tokens: 52000
+compact_keep_recent: 6
+compact_cache_size: 128
+compact_timeout_seconds: 45
+compact_max_tokens: 1024

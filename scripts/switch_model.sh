@@ -4,8 +4,8 @@ set -euo pipefail
 
 TARGET="${1:-inkling}"
 case "$TARGET" in
-  inkling|qwen3|qwen) ;;
-  *) echo "Usage: $0 {inkling|qwen3}" >&2; exit 1 ;;
+  inkling|qwen3|qwen4|qwen) ;;
+  *) echo "Usage: $0 {inkling|qwen3|qwen4}" >&2; exit 1 ;;
 esac
 
 INKLING_DIR="/home/weforce/inkling"
