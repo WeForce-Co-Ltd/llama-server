@@ -1,0 +1,6 @@
+# 2026-12-07 Gemini CLI: Local OpenAI-compatible API settings for WeForce 5070Ti AI server
+# On the 5070Ti Linux machine itself, keep 127.0.0.1.
+# After IT opens the engineering LAN route, replace 127.0.0.1 with <主機IP>.
+export OPENAI_BASE_URL="http://127.0.0.1:8080/v1"
+export OPENAI_API_KEY="weforce-local"
+export OPENAI_MODEL="qwen4-35b-a3b"
