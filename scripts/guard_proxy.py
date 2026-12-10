@@ -88,7 +88,8 @@ TTS_MODEL_DIR = Path(
     )
 )
 _TTS_MAX_CHARS = 400
-_TTS_CONCURRENCY = asyncio.Semaphore(2)
+# 2026-12-10 Gemini CLI: Serialize OfflineTts.generate() to avoid C++ tokenizer thread-safety races under concurrent users.
+_TTS_CONCURRENCY = asyncio.Semaphore(1)
 _tts_engine: Any = None
 _tts_load_attempted = False
 _tts_load_error: str | None = None

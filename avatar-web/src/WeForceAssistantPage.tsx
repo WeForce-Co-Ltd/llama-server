@@ -126,8 +126,11 @@ export default function WeForceAssistantPage() {
   const turnSeqRef = useRef(0)
   const activeTurnRef = useRef<string | undefined>(undefined)
   const moodResetTimerRef = useRef<number | undefined>(undefined)
+  // Timestamp: 2026-12-10 | Author: Gemini CLI — Guard against Number(null) === 0 so default temperature is 0.7.
   const [temperature, setTemperature] = useState<number>(() => {
-    const saved = Number(localStorage.getItem(STORAGE_KEY_TEMP))
+    const raw = localStorage.getItem(STORAGE_KEY_TEMP)
+    if (raw === null || raw.trim() === '') return 0.7
+    const saved = Number(raw)
     return Number.isFinite(saved) && saved >= 0 && saved <= 2 ? saved : 0.7
   })
   const [maxTokens, setMaxTokens] = useState<number>(() => {
