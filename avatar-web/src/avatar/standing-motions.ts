@@ -10,51 +10,80 @@ interface StandingMotion {
 
 const sway = (phase: number) => Math.sin(phase * Math.PI * 2)
 const ease = (phase: number) => Math.sin(phase * Math.PI) ** 2
+const holdEase = (phase: number) => Math.sin(phase * Math.PI) ** 1.4
 
-// The standing clips share a resting pose and add small torso and head accents.
+/*
+ * Timestamp: 2026-12-10 | Author: Gemini CLI
+ * Slow, poised, asymmetric conversational gestures (single-hand right accent,
+ * calm left arm, gentle single nod) to avoid stiff symmetrical waving.
+ */
 const standingMotions: Record<ConversationMotionId, StandingMotion> = {
   'restrained-clasped': {
-    duration: 6,
-    rotations: { chest: (t) => [0.6 * sway(t), 0, 0] },
+    duration: 7.0,
+    rotations: { chest: (t) => [0.9 * sway(t), 0, 0] },
   },
   'neutral-idle': {
-    duration: 6,
-    rotations: { chest: (t) => [0.8 * sway(t), 0, 0], neck: (t) => [0, 0, sway(t)] },
+    duration: 7.0,
+    rotations: {
+      chest: (t) => [1.1 * sway(t), 0, 0.5 * sway(t)],
+      neck: (t) => [0.5 * sway(t), 1.0 * sway(t), 1.0 * sway(t)],
+    },
   },
   'talking-idle': {
-    duration: 3.2,
+    duration: 6.5,
     rotations: {
-      chest: (t) => [1.2 * sway(t), 0, 0.8 * sway(t)],
-      head: (t) => [1.8 * sway(t), 0.8 * sway(t), 0],
+      chest: (t) => [1.5 * sway(t), 1.2 * sway(t), 0.8 * sway(t)],
+      head: (t) => [2.4 * sway(t), 2.2 * sway(t), 1.4 * Math.cos(t * Math.PI * 2)],
+      // Asymmetric subtle right-arm conversational lift only; left arm stays poised
+      rightUpperArm: (t) => [-7 * ease(t), 3 * ease(t), -5 * ease(t)],
+      rightLowerArm: (t) => [-9 * ease(t), -6 * ease(t), 4 * ease(t)],
     },
   },
   interact: {
-    duration: 2,
-    rotations: { spine: (t) => [7 * ease(t), 0, 0], head: (t) => [4 * ease(t), 0, 0] },
+    duration: 3.2,
+    rotations: {
+      spine: (t) => [6 * ease(t), 0, 0],
+      head: (t) => [7 * ease(t), 0, 0],
+    },
   },
   'chest-open': {
-    duration: 2.5,
-    rotations: { chest: (t) => [-1.8 * ease(t), 0, 0], head: (t) => [1.5 * ease(t), 0, 0] },
+    duration: 3.2,
+    rotations: {
+      chest: (t) => [-1.8 * ease(t), 0, 0],
+      head: (t) => [2.2 * ease(t), 0, 0],
+    },
   },
   'folded-arms': {
-    duration: 5,
-    rotations: { head: (t) => [-2 * ease(t), 2 * ease(t), 3 * ease(t)] },
+    duration: 5.5,
+    rotations: {
+      chest: (t) => [-1.0 * ease(t), 1.5 * ease(t), 0],
+      head: (t) => [-3.2 * holdEase(t), 4.5 * holdEase(t), 5.0 * holdEase(t)],
+    },
   },
   'alternate-idle': {
-    duration: 5.5,
-    rotations: { spine: (t) => [0, 0, 1.2 * sway(t)], chest: (t) => [0.5 * sway(t), 0, 0] },
+    duration: 6.5,
+    rotations: { spine: (t) => [0, 0, 1.2 * sway(t)], chest: (t) => [0.8 * sway(t), 0, 0] },
   },
   agreement: {
-    duration: 1.4,
-    rotations: { head: (t) => [7 * ease(t), 0, 0] },
+    duration: 2.0,
+    rotations: {
+      chest: (t) => [2.0 * ease(t), 0, 0],
+      head: (t) => [9.0 * ease(t), 0, 0],
+    },
   },
   disagreement: {
-    duration: 1.6,
-    rotations: { head: (t) => [0, 9 * sway(t) * ease(t), 0] },
+    duration: 2.4,
+    rotations: { head: (t) => [0, 10 * sway(t) * ease(t), 0] },
   },
   explanation: {
-    duration: 2.2,
-    rotations: { chest: (t) => [2.2 * ease(t), 0, 0], head: (t) => [2.6 * ease(t), 0, 2 * sway(t) * ease(t)] },
+    duration: 4.2,
+    rotations: {
+      chest: (t) => [2.2 * ease(t), 1.8 * ease(t), 0],
+      head: (t) => [3.2 * ease(t), 2.5 * ease(t), 1.8 * sway(t) * ease(t)],
+      // Deliberate single-hand (right) presenter accent; no symmetrical waving
+      rightUpperArm: (t) => [-14 * holdEase(t), 8 * holdEase(t), -10 * holdEase(t)],
+      rightLowerArm: (t) => [-14 * holdEase(t), -10 * holdEase(t), 6 * holdEase(t)],
+    },
   },
 }
 

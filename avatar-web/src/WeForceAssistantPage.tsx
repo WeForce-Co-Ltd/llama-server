@@ -184,8 +184,9 @@ export default function WeForceAssistantPage() {
       }
       if (!cancelled) {
         setAvatarReady(true)
-        runtime.apply({ emotion: 'happy', intensity: 0.4, gesture: 'nod', gaze: 'user' })
-        runtime.nodTest()
+        // Timestamp: 2026-12-10 | Author: Gemini CLI — Brief subtle smile (0.28) during greeting bow, then return to natural neutral.
+        runtime.activateConversation({ sessionId: 'weforce-session' })
+        runtime.apply({ emotion: 'happy', intensity: 0.28, gesture: 'nod', gaze: 'user' })
         window.setTimeout(() => {
           if (!cancelled) {
             runtime.apply({ emotion: 'neutral', intensity: 0, gesture: 'none', gaze: 'user' })
@@ -312,8 +313,10 @@ export default function WeForceAssistantPage() {
       window.clearTimeout(moodResetTimerRef.current)
       moodResetTimerRef.current = undefined
     }
-    runtimeRef.current?.setRuntimeState('THINKING', { turnId })
-    runtimeRef.current?.apply({ emotion: 'thinking', intensity: 0.45, gesture: 'head_tilt', gaze: 'thinking' })
+    // Timestamp: 2026-12-10 | Author: Gemini CLI — Advance lifecycle turnId first so multi-turn THINKING transitions succeed.
+    runtimeRef.current?.updateLifecycle({ sessionId: 'weforce-session', turnId })
+    runtimeRef.current?.setRuntimeState('THINKING', { sessionId: 'weforce-session', turnId })
+    runtimeRef.current?.apply({ emotion: 'thinking', intensity: 0.3, gesture: 'head_tilt', gaze: 'thinking' })
     runtimeRef.current?.thinkingGazeTest()
 
     const controller = new AbortController()
@@ -381,11 +384,15 @@ export default function WeForceAssistantPage() {
             if (delta) {
               if (!speakingStarted) {
                 speakingStarted = true
-                runtimeRef.current?.setRuntimeState('SPEAKING', { turnId })
-                runtimeRef.current?.playbackStarted(turnId, { turnId })
-                runtimeRef.current?.apply({ emotion: 'happy', intensity: 0.3, gesture: 'none', gaze: 'user' })
+                // Timestamp: 2026-12-10 | Author: Gemini CLI — Seed spoken length before playbackStarted; use soft relaxed expression (no stiff grin).
+                runtimeRef.current?.setSpokenTextLength(turnId, 48)
+                runtimeRef.current?.playbackStarted(turnId, { sessionId: 'weforce-session', turnId })
+                runtimeRef.current?.apply({ emotion: 'thinking', intensity: 0.25, gesture: 'none', gaze: 'user' })
               }
               acc += delta
+              if (acc.length > 0 && acc.length % 220 < delta.length) {
+                runtimeRef.current?.requestSemanticGesture('explain', { intensity: 0.75, speed: 0.85, source: 'semantic' })
+              }
               setMessages((prev) => {
                 const copy = [...prev]
                 copy[copy.length - 1] = { role: 'assistant', content: acc }
@@ -398,13 +405,14 @@ export default function WeForceAssistantPage() {
         }
       }
       runtimeRef.current?.setSpokenTextLength(turnId, acc.length)
+      // Timestamp: 2026-12-10 | Author: Gemini CLI — Trigger calm single nod + brief subtle smile (0.30), then return to neutral.
       runtimeRef.current?.playbackEnded(turnId)
-      runtimeRef.current?.setRuntimeState('READY')
-      runtimeRef.current?.apply({ emotion: 'happy', intensity: 0.4, gesture: 'nod', gaze: 'user' })
+      runtimeRef.current?.apply({ emotion: 'happy', intensity: 0.30, gesture: 'nod', gaze: 'user' })
       runtimeRef.current?.nodTest()
       moodResetTimerRef.current = window.setTimeout(() => {
+        runtimeRef.current?.setRuntimeState('READY')
         runtimeRef.current?.apply({ emotion: 'neutral', intensity: 0, gesture: 'none', gaze: 'user' })
-      }, 2200)
+      }, 2000)
     } catch (err) {
       runtimeRef.current?.playbackEnded(turnId)
       runtimeRef.current?.setRuntimeState('READY')
