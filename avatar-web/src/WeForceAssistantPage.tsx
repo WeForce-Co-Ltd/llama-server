@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AvatarLifecycleController } from './avatar/runtime'
 import { DEFAULT_FULL_BODY_VRMA_DEMO } from './avatar/vrma-pose'
 import { WeForceSpeechPlayer, extractSpeakableSentences } from './avatar/speech-player'
+import MarkdownMessage from './MarkdownMessage'
 
 interface AttachmentItem {
   id: string
@@ -126,30 +127,6 @@ const WF3C_QUICK_PROMPTS = [
   '🎬 客廳家庭劇院音響推薦',
   '🛠️ 保固與維修客服怎麼聯絡？',
 ]
-
-function renderTextWithLinks(text: string, isLight: boolean) {
-  const parts = text.split(/(https?:\/\/[^\s)）\]】>]+)/g)
-  return parts.map((part, idx) => {
-    if (/^https?:\/\//.test(part)) {
-      return (
-        <a
-          key={idx}
-          href={part}
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{
-            color: isLight ? '#b91c1c' : '#38bdf8',
-            textDecoration: 'underline',
-            wordBreak: 'break-all',
-          }}
-        >
-          {part}
-        </a>
-      )
-    }
-    return <span key={idx}>{part}</span>
-  })
-}
 
 export default function WeForceAssistantPage() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -900,13 +877,17 @@ export default function WeForceAssistantPage() {
                     ))}
                   </div>
                 )}
-                {m.content
-                  ? m.role === 'assistant'
-                    ? renderTextWithLinks(m.content, themeMode === 'light')
-                    : m.content
-                  : streaming && idx === messages.length - 1
-                    ? '思考中…'
-                    : ''}
+                {m.content ? (
+                  m.role === 'assistant' ? (
+                    <MarkdownMessage content={m.content} isLight={themeMode === 'light'} />
+                  ) : (
+                    m.content
+                  )
+                ) : streaming && idx === messages.length - 1 ? (
+                  '思考中…'
+                ) : (
+                  ''
+                )}
               </div>
             ))}
             <div ref={chatEndRef} />
