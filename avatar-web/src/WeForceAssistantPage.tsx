@@ -111,6 +111,46 @@ const INITIAL_GREETING: ChatMessage = {
   content: '您好！我是沃福仕（WeForce）地端 AI 助手，已連線至公司內部 llama-server。請問有什麼可以協助您的？',
 }
 
+/* Timestamp: 2026-12-10 | Author: Gemini CLI — wf3c.com.tw Audio Shopping Advisor mode metadata & starter chips. */
+interface AdvisorInfo {
+  mode: string
+  title: string
+  product_count: number
+  in_stock_count: number
+  synced_at_iso?: string
+}
+
+const WF3C_QUICK_PROMPTS = [
+  '🎧 預算萬元內降噪／開放式耳機推薦',
+  '🔊 Bose 跟 Marshall 藍牙喇叭怎麼選？',
+  '🎬 客廳家庭劇院音響推薦',
+  '🛠️ 保固與維修客服怎麼聯絡？',
+]
+
+function renderTextWithLinks(text: string, isLight: boolean) {
+  const parts = text.split(/(https?:\/\/[^\s)）\]】>]+)/g)
+  return parts.map((part, idx) => {
+    if (/^https?:\/\//.test(part)) {
+      return (
+        <a
+          key={idx}
+          href={part}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{
+            color: isLight ? '#b91c1c' : '#38bdf8',
+            textDecoration: 'underline',
+            wordBreak: 'break-all',
+          }}
+        >
+          {part}
+        </a>
+      )
+    }
+    return <span key={idx}>{part}</span>
+  })
+}
+
 export default function WeForceAssistantPage() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const runtimeRef = useRef<AvatarLifecycleController | null>(null)
@@ -141,6 +181,7 @@ export default function WeForceAssistantPage() {
   const temperature = REPLY_STYLES[replyStyle].temperature
   const [health, setHealth] = useState<'unknown' | 'ok' | 'error'>('unknown')
   const [activeModel, setActiveModel] = useState<string>('default')
+  const [advisorInfo, setAdvisorInfo] = useState<AdvisorInfo | null>(null)
   const [avatarReady, setAvatarReady] = useState(false)
   const [avatarError, setAvatarError] = useState('')
   const [messages, setMessages] = useState<ChatMessage[]>([INITIAL_GREETING])
@@ -275,6 +316,30 @@ export default function WeForceAssistantPage() {
 
   useEffect(() => {
     void checkHealth(apiBase)
+    // Timestamp: 2026-12-10 | Author: Gemini CLI — Auto-detect wf3c shopping advisor backend when hosted on port 8082.
+    const base = apiBase.trim().replace(/\/+$/, '')
+    void fetch(`${base}/api/advisor/info`, { signal: AbortSignal.timeout(2500) })
+      .then(async (r) => {
+        if (!r.ok) return
+        const info = (await r.json()) as AdvisorInfo
+        if (info?.mode === 'wf3c') {
+          setAdvisorInfo(info)
+          document.title = `${info.title} | WeForce`
+          setMessages((prev) =>
+            prev.length === 1 && prev[0].role === 'assistant'
+              ? [
+                  {
+                    role: 'assistant',
+                    content: `您好！歡迎來到沃福仕（wf3c.com.tw）AI 音訊導購顧問。我已同步官網最新 ${info.product_count} 件商品（涵蓋 Bose、Marshall、beyerdynamic 等原廠公司貨）。請問您想找耳機、藍牙喇叭、家庭劇院還是擴大機呢？`,
+                  },
+                ]
+              : prev,
+          )
+        }
+      })
+      .catch(() => {
+        // Normal internal assistant (port 8080) does not expose /api/advisor/info
+      })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -308,8 +373,8 @@ export default function WeForceAssistantPage() {
     }
   }
 
-  async function sendMessage() {
-    const text = input.trim()
+  async function sendMessage(overrideText?: string) {
+    const text = (overrideText !== undefined ? overrideText : input).trim()
     if ((!text && attachments.length === 0) || streaming) return
 
     const currentAttachments = [...attachments]
@@ -521,8 +586,23 @@ export default function WeForceAssistantPage() {
             />
           </div>
           <span style={{ fontSize: 18, fontWeight: 700, letterSpacing: '0.02em' }}>
-            沃福仕地端 AI 助手
+            {advisorInfo?.mode === 'wf3c' ? advisorInfo.title : '沃福仕地端 AI 助手'}
           </span>
+          {advisorInfo?.mode === 'wf3c' && (
+            <span
+              style={{
+                fontSize: 12,
+                padding: '3px 9px',
+                borderRadius: 999,
+                background: 'rgba(229, 0, 17, 0.14)',
+                border: '1px solid rgba(229, 0, 17, 0.45)',
+                color: themeMode === 'light' ? '#b91c1c' : '#fca5a5',
+                fontWeight: 600,
+              }}
+            >
+              官網同步 {advisorInfo.product_count} 件商品
+            </span>
+          )}
           <button
             onClick={() => void checkHealth()}
             title="點擊重新檢查模型與連線狀態"
@@ -650,7 +730,14 @@ export default function WeForceAssistantPage() {
               runtimeRef.current?.setRuntimeState('READY')
               runtimeRef.current?.apply({ emotion: 'happy', intensity: 0.35, gesture: 'nod', gaze: 'user' })
               runtimeRef.current?.nodTest()
-              setMessages([INITIAL_GREETING])
+              setMessages([
+                advisorInfo?.mode === 'wf3c'
+                  ? {
+                      role: 'assistant',
+                      content: `您好！歡迎來到沃福仕（wf3c.com.tw）AI 音訊導購顧問。我已同步官網最新 ${advisorInfo.product_count} 件商品（涵蓋 Bose、Marshall、beyerdynamic 等原廠公司貨）。請問您想找耳機、藍牙喇叭、家庭劇院還是擴大機呢？`,
+                    }
+                  : INITIAL_GREETING,
+              ])
             }}
             style={{
               padding: '6px 12px',
@@ -813,7 +900,13 @@ export default function WeForceAssistantPage() {
                     ))}
                   </div>
                 )}
-                {m.content || (streaming && idx === messages.length - 1 ? '思考中…' : '')}
+                {m.content
+                  ? m.role === 'assistant'
+                    ? renderTextWithLinks(m.content, themeMode === 'light')
+                    : m.content
+                  : streaming && idx === messages.length - 1
+                    ? '思考中…'
+                    : ''}
               </div>
             ))}
             <div ref={chatEndRef} />
@@ -829,6 +922,27 @@ export default function WeForceAssistantPage() {
               gap: 8,
             }}
           >
+            {advisorInfo?.mode === 'wf3c' && messages.length === 1 && !streaming && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {WF3C_QUICK_PROMPTS.map((q) => (
+                  <button
+                    key={q}
+                    onClick={() => void sendMessage(q)}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: 999,
+                      border: `1px solid ${theme.inputBorder}`,
+                      background: theme.btnBg,
+                      color: theme.text,
+                      fontSize: 13,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            )}
             {attachments.length > 0 && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {attachments.map((att) => (
