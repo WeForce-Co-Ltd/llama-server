@@ -9,7 +9,7 @@ Author: Gemini CLI
 
 ## 特色
 - **WeForce 品牌上衣**：正面胸口官方向量 Logo（`public/avatar/weforce-logo.svg`）、背面中文「沃福仕／沃福仕股份有限公司」（`src/avatar/shirt-print.ts`），加 `?shirt=plain` 可切回素色上衣。
-- **Bose 全罩式耳機**：綁定 VRM 1.0 標準 `head` 骨架同步擺動（`src/avatar/headphone-accessory.ts`），加 `?headphones=off` 可隱藏。
+- **WeForce 全罩式耳機**：綁定 VRM 1.0 標準 `head` 骨架同步擺動，耳罩印有 WeForce 雙紅環標誌（`src/avatar/headphone-accessory.ts`），加 `?headphones=off` 可隱藏。
 - **多種檢視模式**：
   - `/?mode=weforce`：左側 3D 角色（支援拖曳 360° 旋轉與即時拖入 `.vrm` 換裝）＋ 右側 `llama-server` 串流聊天視窗。
   - `/?mode=avatar`：純全螢幕 3D 角色（加 `&bg=transparent` 支援透明背景嵌入／OBS）。

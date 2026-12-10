@@ -13,7 +13,7 @@ import {
 } from './living-idle'
 import { createAvatarViewControls, establishAvatarViewBaseline } from './view-controls'
 import { applyWeForceShirt, fitPreviewShirtWaist, isPreviewAvatar } from './shirt-print'
-import { attachBoseHeadphones } from './headphone-accessory'
+import { attachWeForceHeadphones } from './headphone-accessory'
 import { createRelaxedArmPose, createStandingConversationClips } from './standing-motions'
 import {
   EmbodiedBodyLanguageController, type BodyLanguageDiagnostics, type BodyLifecycle,
@@ -236,8 +236,8 @@ export class AvatarLifecycleController {
     void applyWeForceShirt(vrm, () => this.vrm === vrm).catch((error: unknown) => {
       console.warn('Could not load the WeForce shirt print.', error)
     })
-    /* Timestamp: 2026-12-09 | Author: Gemini CLI — Attach Bose over-ear headphones to head bone. */
-    attachBoseHeadphones(vrm)
+    /* Timestamp: 2026-12-10 | Author: Gemini CLI — Attach WeForce over-ear headphones to normalized head bone. */
+    attachWeForceHeadphones(vrm)
 
     const meta = vrm.meta as unknown as Record<string, unknown>
     this.onMetadata?.({

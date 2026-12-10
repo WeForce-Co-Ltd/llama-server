@@ -8,6 +8,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { AvatarLifecycleController } from './avatar/runtime'
+import { DEFAULT_FULL_BODY_VRMA_DEMO } from './avatar/vrma-pose'
 
 interface AttachmentItem {
   id: string
@@ -25,9 +26,75 @@ interface ChatMessage {
 }
 
 const STORAGE_KEY_AVATAR = 'weforce_avatar_enabled'
+const STORAGE_KEY_THEME = 'weforce_theme'
 const STORAGE_KEY_TEMP = 'weforce_temperature'
 const STORAGE_KEY_MAX_TOKENS = 'weforce_max_tokens'
 const DEFAULT_VRM_URL = '/avatar/VRM1_Constraint_Twist_Sample.vrm'
+
+type ThemeMode = 'dark' | 'light'
+
+/* Timestamp: 2026-12-10 | Author: Gemini CLI — Wave 1 Light/Dark theme palettes. */
+const THEMES: Record<
+  ThemeMode,
+  {
+    pageBg: string
+    headerBg: string
+    chatBg: string
+    inputBarBg: string
+    inputBg: string
+    stageBg: string
+    border: string
+    inputBorder: string
+    text: string
+    muted: string
+    assistantBubbleBg: string
+    assistantBubbleBorder: string
+    assistantBubbleText: string
+    btnBg: string
+    badgeBg: string
+    overlayBg: string
+    attachBg: string
+  }
+> = {
+  dark: {
+    pageBg: '#0b1116',
+    headerBg: '#111820',
+    chatBg: '#0e151d',
+    inputBarBg: '#111820',
+    inputBg: '#0b1116',
+    stageBg: 'radial-gradient(circle at 50% 35%, #1a2430 0%, #0b1116 78%)',
+    border: '#1f2a37',
+    inputBorder: '#334155',
+    text: '#e6edf3',
+    muted: '#9fb3c8',
+    assistantBubbleBg: '#18222f',
+    assistantBubbleBorder: '#263445',
+    assistantBubbleText: '#ffffff',
+    btnBg: '#1e293b',
+    badgeBg: '#1f2937',
+    overlayBg: 'rgba(17, 24, 32, 0.88)',
+    attachBg: '#18222f',
+  },
+  light: {
+    pageBg: '#f8fafc',
+    headerBg: '#ffffff',
+    chatBg: '#f1f5f9',
+    inputBarBg: '#ffffff',
+    inputBg: '#f8fafc',
+    stageBg: 'radial-gradient(circle at 50% 35%, #ffffff 0%, #dbe4ee 82%)',
+    border: '#cbd5e1',
+    inputBorder: '#cbd5e1',
+    text: '#0f172a',
+    muted: '#475569',
+    assistantBubbleBg: '#ffffff',
+    assistantBubbleBorder: '#cbd5e1',
+    assistantBubbleText: '#0f172a',
+    btnBg: '#f1f5f9',
+    badgeBg: '#f1f5f9',
+    overlayBg: 'rgba(255, 255, 255, 0.90)',
+    attachBg: '#e2e8f0',
+  },
+}
 
 const INITIAL_GREETING: ChatMessage = {
   role: 'assistant',
@@ -44,6 +111,13 @@ export default function WeForceAssistantPage() {
   const [avatarEnabled, setAvatarEnabled] = useState<boolean>(
     () => localStorage.getItem(STORAGE_KEY_AVATAR) !== 'false',
   )
+  const [themeMode, setThemeMode] = useState<ThemeMode>(
+    () => (localStorage.getItem(STORAGE_KEY_THEME) === 'light' ? 'light' : 'dark'),
+  )
+  const theme = THEMES[themeMode]
+  const turnSeqRef = useRef(0)
+  const activeTurnRef = useRef<string | undefined>(undefined)
+  const moodResetTimerRef = useRef<number | undefined>(undefined)
   const [temperature, setTemperature] = useState<number>(() => {
     const saved = Number(localStorage.getItem(STORAGE_KEY_TEMP))
     return Number.isFinite(saved) && saved >= 0 && saved <= 2 ? saved : 0.7
@@ -64,6 +138,10 @@ export default function WeForceAssistantPage() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY_AVATAR, avatarEnabled ? 'true' : 'false')
   }, [avatarEnabled])
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY_THEME, themeMode)
+  }, [themeMode])
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY_TEMP, String(temperature))
@@ -89,17 +167,40 @@ export default function WeForceAssistantPage() {
     runtimeRef.current = runtime
     let cancelled = false
 
-    void runtime
-      .loadUrl(DEFAULT_VRM_URL, 'WeForce Avatar')
-      .then(() => {
-        if (!cancelled) setAvatarReady(true)
-      })
-      .catch((err) => {
-        if (!cancelled) setAvatarError(String(err))
-      })
+    void (async () => {
+      await runtime.loadUrl(DEFAULT_VRM_URL, 'WeForce Avatar')
+      if (cancelled) return
+      // Timestamp: 2026-12-10 | Author: Gemini CLI — Install bundled VRMA conversation gestures & greeting.
+      try {
+        const vrmaRes = await fetch(DEFAULT_FULL_BODY_VRMA_DEMO.publicUrl)
+        if (vrmaRes.ok && !cancelled) {
+          const buf = await vrmaRes.arrayBuffer()
+          if (!cancelled) {
+            await runtime.installDefaultConversationMotions(DEFAULT_FULL_BODY_VRMA_DEMO, buf)
+          }
+        }
+      } catch {
+        // Non-fatal: procedural idle still works if VRMA fetch fails
+      }
+      if (!cancelled) {
+        setAvatarReady(true)
+        runtime.apply({ emotion: 'happy', intensity: 0.4, gesture: 'nod', gaze: 'user' })
+        runtime.nodTest()
+        window.setTimeout(() => {
+          if (!cancelled) {
+            runtime.apply({ emotion: 'neutral', intensity: 0, gesture: 'none', gaze: 'user' })
+          }
+        }, 2000)
+      }
+    })().catch((err) => {
+      if (!cancelled) setAvatarError(String(err))
+    })
 
     return () => {
       cancelled = true
+      if (moodResetTimerRef.current !== undefined) {
+        window.clearTimeout(moodResetTimerRef.current)
+      }
       runtime.dispose()
       runtimeRef.current = null
     }
@@ -204,6 +305,15 @@ export default function WeForceAssistantPage() {
     setInput('')
     setAttachments([])
     setStreaming(true)
+
+    const turnId = `turn-${++turnSeqRef.current}`
+    activeTurnRef.current = turnId
+    if (moodResetTimerRef.current !== undefined) {
+      window.clearTimeout(moodResetTimerRef.current)
+      moodResetTimerRef.current = undefined
+    }
+    runtimeRef.current?.setRuntimeState('THINKING', { turnId })
+    runtimeRef.current?.apply({ emotion: 'thinking', intensity: 0.45, gesture: 'head_tilt', gaze: 'thinking' })
     runtimeRef.current?.thinkingGazeTest()
 
     const controller = new AbortController()
@@ -250,6 +360,7 @@ export default function WeForceAssistantPage() {
       const decoder = new TextDecoder()
       let buffer = ''
       let acc = ''
+      let speakingStarted = false
 
       while (true) {
         const { done, value } = await reader.read()
@@ -268,6 +379,12 @@ export default function WeForceAssistantPage() {
             }
             const delta = parsed.choices?.[0]?.delta?.content
             if (delta) {
+              if (!speakingStarted) {
+                speakingStarted = true
+                runtimeRef.current?.setRuntimeState('SPEAKING', { turnId })
+                runtimeRef.current?.playbackStarted(turnId, { turnId })
+                runtimeRef.current?.apply({ emotion: 'happy', intensity: 0.3, gesture: 'none', gaze: 'user' })
+              }
               acc += delta
               setMessages((prev) => {
                 const copy = [...prev]
@@ -280,8 +397,18 @@ export default function WeForceAssistantPage() {
           }
         }
       }
+      runtimeRef.current?.setSpokenTextLength(turnId, acc.length)
+      runtimeRef.current?.playbackEnded(turnId)
+      runtimeRef.current?.setRuntimeState('READY')
+      runtimeRef.current?.apply({ emotion: 'happy', intensity: 0.4, gesture: 'nod', gaze: 'user' })
       runtimeRef.current?.nodTest()
+      moodResetTimerRef.current = window.setTimeout(() => {
+        runtimeRef.current?.apply({ emotion: 'neutral', intensity: 0, gesture: 'none', gaze: 'user' })
+      }, 2200)
     } catch (err) {
+      runtimeRef.current?.playbackEnded(turnId)
+      runtimeRef.current?.setRuntimeState('READY')
+      runtimeRef.current?.apply({ emotion: 'neutral', intensity: 0, gesture: 'none', gaze: 'user' })
       if ((err as Error).name !== 'AbortError') {
         setHealth('error')
         setMessages((prev) => {
@@ -306,8 +433,8 @@ export default function WeForceAssistantPage() {
         gridTemplateRows: '60px 1fr',
         width: '100vw',
         height: '100vh',
-        background: '#0b1116',
-        color: '#e6edf3',
+        background: theme.pageBg,
+        color: theme.text,
         fontFamily: '"PingFang TC", "Noto Sans TC", system-ui, sans-serif',
         overflow: 'hidden',
       }}
@@ -319,8 +446,8 @@ export default function WeForceAssistantPage() {
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '0 20px',
-          borderBottom: '1px solid #1f2a37',
-          background: '#111820',
+          borderBottom: `1px solid ${theme.border}`,
+          background: theme.headerBg,
           gap: 16,
         }}
       >
@@ -330,6 +457,7 @@ export default function WeForceAssistantPage() {
               background: '#ffffff',
               padding: '6px 12px',
               borderRadius: 6,
+              border: themeMode === 'light' ? '1px solid #e2e8f0' : 'none',
               display: 'flex',
               alignItems: 'center',
             }}
@@ -353,9 +481,9 @@ export default function WeForceAssistantPage() {
               fontSize: 13,
               padding: '4px 10px',
               borderRadius: 999,
-              border: '1px solid #263445',
-              background: '#1f2937',
-              color: '#cbd5e1',
+              border: `1px solid ${theme.border}`,
+              background: theme.badgeBg,
+              color: theme.text,
               cursor: 'pointer',
             }}
           >
@@ -374,14 +502,30 @@ export default function WeForceAssistantPage() {
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <button
+            onClick={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            title="切換淺色／深色主題"
+            style={{
+              padding: '6px 12px',
+              borderRadius: 6,
+              border: `1px solid ${theme.inputBorder}`,
+              background: theme.btnBg,
+              color: theme.text,
+              cursor: 'pointer',
+              fontSize: 13,
+              fontWeight: 600,
+            }}
+          >
+            {themeMode === 'dark' ? '☀️ 淺色' : '🌙 深色'}
+          </button>
+          <button
             onClick={() => setAvatarEnabled((prev) => !prev)}
             aria-pressed={avatarEnabled}
             style={{
               padding: '6px 12px',
               borderRadius: 6,
-              border: avatarEnabled ? '1px solid #E50011' : '1px solid #334155',
-              background: avatarEnabled ? 'rgba(229, 0, 17, 0.18)' : '#1e293b',
-              color: '#ffffff',
+              border: avatarEnabled ? '1px solid #E50011' : `1px solid ${theme.inputBorder}`,
+              background: avatarEnabled ? 'rgba(229, 0, 17, 0.16)' : theme.btnBg,
+              color: avatarEnabled && themeMode === 'light' ? '#b91c1c' : theme.text,
               cursor: 'pointer',
               fontSize: 13,
               fontWeight: 600,
@@ -395,7 +539,7 @@ export default function WeForceAssistantPage() {
               alignItems: 'center',
               gap: 4,
               fontSize: 13,
-              color: '#9fb3c8',
+              color: theme.muted,
             }}
           >
             Temp
@@ -414,9 +558,9 @@ export default function WeForceAssistantPage() {
                 width: 58,
                 padding: '5px 6px',
                 borderRadius: 6,
-                border: '1px solid #334155',
-                background: '#0b1116',
-                color: '#e6edf3',
+                border: `1px solid ${theme.inputBorder}`,
+                background: theme.inputBg,
+                color: theme.text,
                 fontSize: 13,
               }}
             />
@@ -427,7 +571,7 @@ export default function WeForceAssistantPage() {
               alignItems: 'center',
               gap: 4,
               fontSize: 13,
-              color: '#9fb3c8',
+              color: theme.muted,
             }}
           >
             Max Tokens
@@ -446,9 +590,9 @@ export default function WeForceAssistantPage() {
                 width: 78,
                 padding: '5px 6px',
                 borderRadius: 6,
-                border: '1px solid #334155',
-                background: '#0b1116',
-                color: '#e6edf3',
+                border: `1px solid ${theme.inputBorder}`,
+                background: theme.inputBg,
+                color: theme.text,
                 fontSize: 13,
               }}
             />
@@ -457,14 +601,18 @@ export default function WeForceAssistantPage() {
             onClick={() => {
               abortRef.current?.abort()
               setStreaming(false)
+              runtimeRef.current?.playbackEnded(activeTurnRef.current)
+              runtimeRef.current?.setRuntimeState('READY')
+              runtimeRef.current?.apply({ emotion: 'happy', intensity: 0.35, gesture: 'nod', gaze: 'user' })
+              runtimeRef.current?.nodTest()
               setMessages([INITIAL_GREETING])
             }}
             style={{
               padding: '6px 12px',
               borderRadius: 6,
-              border: '1px solid #334155',
-              background: '#1e293b',
-              color: '#e6edf3',
+              border: `1px solid ${theme.inputBorder}`,
+              background: theme.btnBg,
+              color: theme.text,
               cursor: 'pointer',
               fontSize: 13,
             }}
@@ -487,8 +635,8 @@ export default function WeForceAssistantPage() {
             aria-label="WeForce 3D Avatar"
             style={{
               position: 'relative',
-              background: 'radial-gradient(circle at 50% 35%, #1a2430 0%, #0b1116 78%)',
-              borderRight: '1px solid #1f2a37',
+              background: theme.stageBg,
+              borderRight: `1px solid ${theme.border}`,
               overflow: 'hidden',
             }}
           >
@@ -503,7 +651,7 @@ export default function WeForceAssistantPage() {
                   inset: 0,
                   display: 'grid',
                   placeItems: 'center',
-                  color: '#9fb3c8',
+                  color: theme.muted,
                   fontSize: 16,
                   pointerEvents: 'none',
                 }}
@@ -518,7 +666,7 @@ export default function WeForceAssistantPage() {
                   inset: 0,
                   display: 'grid',
                   placeItems: 'center',
-                  color: '#f87171',
+                  color: '#ef4444',
                   padding: 24,
                 }}
               >
@@ -542,9 +690,9 @@ export default function WeForceAssistantPage() {
                   pointerEvents: 'auto',
                   padding: '6px 14px',
                   borderRadius: 8,
-                  border: '1px solid #334155',
-                  background: 'rgba(17, 24, 32, 0.88)',
-                  color: '#e6edf3',
+                  border: `1px solid ${theme.inputBorder}`,
+                  background: theme.overlayBg,
+                  color: theme.text,
                   cursor: 'pointer',
                   fontSize: 13,
                 }}
@@ -562,7 +710,7 @@ export default function WeForceAssistantPage() {
             display: 'grid',
             gridTemplateRows: '1fr auto',
             minHeight: 0,
-            background: '#0e151d',
+            background: theme.chatBg,
           }}
         >
           <div
@@ -585,9 +733,10 @@ export default function WeForceAssistantPage() {
                   fontSize: 16,
                   lineHeight: 1.65,
                   whiteSpace: 'pre-wrap',
-                  background: m.role === 'user' ? '#E50011' : '#18222f',
-                  color: '#ffffff',
-                  border: m.role === 'user' ? 'none' : '1px solid #263445',
+                  background: m.role === 'user' ? '#E50011' : theme.assistantBubbleBg,
+                  color: m.role === 'user' ? '#ffffff' : theme.assistantBubbleText,
+                  border: m.role === 'user' ? 'none' : `1px solid ${theme.assistantBubbleBorder}`,
+                  boxShadow: themeMode === 'light' && m.role === 'assistant' ? '0 1px 2px rgba(15,23,42,0.06)' : 'none',
                 }}
               >
                 {m.images && m.images.length > 0 && (
@@ -611,7 +760,7 @@ export default function WeForceAssistantPage() {
                           fontSize: 12,
                           padding: '2px 8px',
                           borderRadius: 6,
-                          background: 'rgba(0,0,0,0.25)',
+                          background: 'rgba(0,0,0,0.2)',
                         }}
                       >
                         📎 {name}
@@ -628,8 +777,8 @@ export default function WeForceAssistantPage() {
           <div
             style={{
               padding: '12px 20px 14px',
-              borderTop: '1px solid #1f2a37',
-              background: '#111820',
+              borderTop: `1px solid ${theme.border}`,
+              background: theme.inputBarBg,
               display: 'flex',
               flexDirection: 'column',
               gap: 8,
@@ -646,8 +795,9 @@ export default function WeForceAssistantPage() {
                       gap: 6,
                       padding: '4px 8px',
                       borderRadius: 8,
-                      border: '1px solid #334155',
-                      background: '#18222f',
+                      border: `1px solid ${theme.inputBorder}`,
+                      background: theme.attachBg,
+                      color: theme.text,
                       fontSize: 13,
                     }}
                   >
@@ -669,7 +819,7 @@ export default function WeForceAssistantPage() {
                       style={{
                         border: 'none',
                         background: 'transparent',
-                        color: '#9fb3c8',
+                        color: theme.muted,
                         cursor: 'pointer',
                         fontSize: 15,
                         padding: '0 2px',
@@ -692,9 +842,9 @@ export default function WeForceAssistantPage() {
                   width: 44,
                   height: 44,
                   borderRadius: 10,
-                  border: '1px solid #334155',
-                  background: '#1e293b',
-                  color: '#e6edf3',
+                  border: `1px solid ${theme.inputBorder}`,
+                  background: theme.btnBg,
+                  color: theme.text,
                   cursor: 'pointer',
                   flexShrink: 0,
                 }}
@@ -736,9 +886,9 @@ export default function WeForceAssistantPage() {
                   resize: 'none',
                   padding: '10px 14px',
                   borderRadius: 10,
-                  border: '1px solid #334155',
-                  background: '#0b1116',
-                  color: '#e6edf3',
+                  border: `1px solid ${theme.inputBorder}`,
+                  background: theme.inputBg,
+                  color: theme.text,
                   fontSize: 16,
                   lineHeight: 1.5,
                   fontFamily: 'inherit',

@@ -1,27 +1,43 @@
 /*
  * Code Attribution:
- * Timestamp: 2026-12-09
+ * Timestamp: 2026-12-10
  * Author: Gemini CLI
- * Note: Procedural Bose QuietComfort Ultra-style over-ear headphones attached to the VRM head bone.
- *       Moves synchronously with head nods, gaze, and idle sway. Disable via ?headphones=off.
+ * Note: Procedural WeForce-branded over-ear headphones attached to the VRM normalized head bone.
+ *       Features matte charcoal earcups, brushed metallic yokes, and WeForce signature red rings.
+ *       Disable via ?headphones=off.
  */
 import type { VRM } from '@pixiv/three-vrm'
 import * as THREE from 'three'
 
-const ACCESSORY_NAME = 'WeForceBoseHeadphones'
+const ACCESSORY_NAME = 'WeForceOverEarHeadphones'
 
-function createBoseLogoTexture(): THREE.CanvasTexture {
+function createWeForceEarMarkTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas')
   canvas.width = 256
-  canvas.height = 96
+  canvas.height = 256
   const ctx = canvas.getContext('2d')
   if (ctx) {
     ctx.clearRect(0, 0, canvas.width, canvas.height)
-    ctx.fillStyle = '#c8d0d8'
-    ctx.font = 'italic 900 44px "Arial Black", "Helvetica Neue", Arial, sans-serif'
+    const cx = 128
+    const cy = 104
+    // WeForce signature concentric red rings (inspired by the 'O' in WeForce logo)
+    ctx.strokeStyle = '#E50011'
+    ctx.lineWidth = 14
+    ctx.beginPath()
+    ctx.arc(cx, cy, 44, 0, Math.PI * 2)
+    ctx.stroke()
+
+    ctx.lineWidth = 10
+    ctx.beginPath()
+    ctx.arc(cx, cy, 22, 0, Math.PI * 2)
+    ctx.stroke()
+
+    // Crisp metallic silver WeForce label underneath
+    ctx.fillStyle = '#d4dce4'
+    ctx.font = '700 32px "Century Gothic", "Helvetica Neue", Arial, sans-serif'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText('BOSE', canvas.width / 2, canvas.height / 2 + 2)
+    ctx.fillText('WeForce', cx, 184)
   }
   const tex = new THREE.CanvasTexture(canvas)
   tex.colorSpace = THREE.SRGBColorSpace
@@ -38,7 +54,7 @@ function buildEarCup(
 ): THREE.Group {
   const cup = new THREE.Group()
 
-  // Plush oval over-ear cushion (torus scaled to ergonomic vertical oval)
+  // Plush oval over-ear cushion
   const cushion = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.014, 16, 36), padLeather)
   cushion.rotation.y = Math.PI / 2
   cushion.scale.set(1.0, 1.24, 0.92)
@@ -52,13 +68,13 @@ function buildEarCup(
   scrim.position.x = -side * 0.008
   cup.add(scrim)
 
-  // Sculpted matte outer earcup shell (Bose QC Ultra silhouette)
+  // Sculpted matte outer earcup shell
   const shell = new THREE.Mesh(new THREE.SphereGeometry(0.044, 28, 20), matteShell)
   shell.scale.set(0.54, 1.18, 0.92)
   shell.position.x = side * 0.007
   cup.add(shell)
 
-  // Outer flat metallic accent ring
+  // Outer brushed metallic accent ring
   const trim = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.0022, 12, 32), metalYoke)
   trim.rotation.y = Math.PI / 2
   trim.scale.set(1.0, 1.2, 0.9)
@@ -71,8 +87,8 @@ function buildEarCup(
   yoke.rotation.z = side * 0.18
   cup.add(yoke)
 
-  // Crisp BOSE wordmark decal on outer shell
-  const logoPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.046, 0.017), logoMat)
+  // WeForce concentric red ring + wordmark on outer shell
+  const logoPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.044, 0.044), logoMat)
   logoPlane.position.set(side * 0.0315, 0.0, 0.0)
   logoPlane.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2
   cup.add(logoPlane)
@@ -80,12 +96,11 @@ function buildEarCup(
   return cup
 }
 
-export function attachBoseHeadphones(vrm: VRM): void {
+export function attachWeForceHeadphones(vrm: VRM): void {
   const pref = new URLSearchParams(window.location.search).get('headphones')
   if (pref === 'off' || pref === '0' || pref === 'false') return
 
-  /* Timestamp: 2026-12-09 | Author: Gemini CLI
-   * Attach to getNormalizedBoneNode('head') so local axes are guaranteed VRM 1.0 standard
+  /* Attach to getNormalizedBoneNode('head') so local axes are guaranteed VRM 1.0 standard
    * (+X left, +Y up, +Z forward) instead of the 90-deg rotated raw J_Bip_C_Head joint. */
   const headBone =
     vrm.humanoid?.getNormalizedBoneNode('head') ?? vrm.humanoid?.getRawBoneNode('head')
@@ -113,7 +128,7 @@ export function attachBoseHeadphones(vrm: VRM): void {
     metalness: 0.82,
   })
   const logoMat = new THREE.MeshBasicMaterial({
-    map: createBoseLogoTexture(),
+    map: createWeForceEarMarkTexture(),
     transparent: true,
     depthWrite: false,
   })
@@ -123,7 +138,7 @@ export function attachBoseHeadphones(vrm: VRM): void {
   const steps = 28
   for (let i = 0; i <= steps; i++) {
     const t = i / steps
-    const angle = Math.PI * (0.06 + 0.88 * t) // right to left over top
+    const angle = Math.PI * (0.06 + 0.88 * t)
     const x = Math.cos(angle) * 0.114
     const y = 0.095 + Math.sin(angle) * 0.140
     const z = -0.010
@@ -145,7 +160,7 @@ export function attachBoseHeadphones(vrm: VRM): void {
   cushionBand.position.y = -0.005
   root.add(cushionBand)
 
-  // Left & Right over-ear Bose cups aligned directly over the ears
+  // Left & Right over-ear WeForce cups aligned directly over the ears
   const leftCup = buildEarCup(1, matteShell, padLeather, metalYoke, logoMat)
   leftCup.position.set(0.095, 0.068, -0.010)
   leftCup.rotation.z = -0.06
