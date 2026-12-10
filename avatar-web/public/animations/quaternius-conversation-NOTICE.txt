@@ -1,0 +1,39 @@
+Assets: quaternius-ual1-conversation.vrma and quaternius-ual2-conversation.vrma
+Creator: Quaternius
+Official source: https://quaternius.com/packs/universalanimationlibrary.html
+Official source: https://quaternius.com/packs/universalanimationlibrary2.html
+Downloaded editions: Universal Animation Library [Standard] and Universal Animation Library 2 [Standard]
+Download date: 2026-08-12
+License: CC0 1.0 Universal (CC0 1.0) Public Domain Dedication
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+Downloaded archive SHA-256:
+cc73fc4e495b82958207316596317a3f40b9fa38065bde1027937452da537724  Universal Animation Library[Standard].zip
+4008ea208a604773a2b2177d965f0f5d3195498b5bf838c3f5785d68e95f2a68  Universal Animation Library 2[Standard].zip
+
+Authenticated non-root-motion source GLB SHA-256:
+69591853d817488edaa8fd9bf8fc1d821eaeaf789f8627b3cd23b41c4ed67997  UAL1_Standard.glb
+8cee20ab1bc55130092447e810e26df22dd2803eccc54f52137a7d54d7ab88a8  UAL2_Standard.glb
+
+Local compact VRMA SHA-256:
+e021d096c7717c61e7cec1ab0e61f374085ff8983f7375844ae8cea81547d50d  quaternius-ual1-conversation.vrma
+0fb1a5f3b1650c8d07dc127cecdc25e2c3cd3d03dffaa66229820257c51dca1b  quaternius-ual2-conversation.vrma
+
+Selected UAL1 clips: Idle_Loop, Idle_Talking_Loop, Interact.
+Selected UAL2 clips (upstream animation indices): Chest_Open (1),
+Idle_FoldArms_Loop (8), Idle_No_Loop (10), Yes (39),
+Idle_Lantern_Loop (9), Idle_Rail_Call (11).
+
+Measured selection evidence: Idle_No_Loop contains about 21 degrees of
+alternating head yaw plus neck motion and is the disagreement/head-shake
+motion. Idle_Rail_Call contains intentional upper-body presentation movement,
+including about 76 degrees at the right upper arm and 79 degrees at the right
+lower arm, and is the explanation/emphasis motion. Idle_Lantern_Loop replaces
+the prior misuse of Idle_No_Loop as a neutral alternate idle.
+
+The repository script build-quaternius-conversation-vrma.mjs maps the
+authenticated Quaternius humanoid skeleton to VRMC_vrm_animation 1.0, retains
+only normalized humanoid rotation channels for the named clips, and excludes
+models, materials, textures, combat, weapons, locomotion, sitting, root motion,
+and unrelated animations. Quaternius does not require attribution under CC0;
+this notice is retained for provenance and appreciation.

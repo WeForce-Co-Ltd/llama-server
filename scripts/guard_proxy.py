@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 DEFAULTS: dict[str, Any] = {
     "upstream_url": "http://127.0.0.1:8081",
@@ -72,6 +73,10 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
 
 CONFIG = load_config()
 PUBLIC_DIR = Path.home() / "inkling" / "public"
+# 2026-12-10 Gemini CLI: Serve WeForce 3D Avatar Assistant UI at / when avatar-web/dist is present.
+AVATAR_DIST_DIR = Path(
+    os.environ.get("AVATAR_WEB_DIST", str(Path.home() / "inkling" / "avatar-web" / "dist"))
+)
 
 TOO_LONG_MSG = (
     "⚠️ **【系統提示：內容或附件過長】**\n\n"
@@ -423,6 +428,9 @@ def _make_notice_response(model: str, msg: str, stream: bool):
 
 @app.get("/")
 async def index():
+    avatar_idx = AVATAR_DIST_DIR / "index.html"
+    if avatar_idx.exists():
+        return FileResponse(avatar_idx)
     idx = PUBLIC_DIR / "index.html"
     if idx.exists():
         return FileResponse(idx)
@@ -638,6 +646,13 @@ async def chat_completions(request: Request):
             state.record(req_id, model, True, est, t0, outcome)
 
     return StreamingResponse(_stream_proxy(), media_type="text/event-stream")
+
+
+# 2026-12-10 Gemini CLI: Mount WeForce Avatar static asset directories before catch-all proxy.
+for _subdir in ("assets", "avatar", "animations"):
+    _dir = AVATAR_DIST_DIR / _subdir
+    if _dir.is_dir():
+        app.mount(f"/{_subdir}", StaticFiles(directory=str(_dir)), name=f"avatar-{_subdir}")
 
 
 @app.api_route("/{full_path:path}", methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"])
