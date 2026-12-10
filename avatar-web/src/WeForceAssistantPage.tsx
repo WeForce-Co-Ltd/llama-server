@@ -1011,6 +1011,18 @@ export default function WeForceAssistantPage() {
                 </button>
               )}
             </div>
+            {/* Timestamp: 2026-12-10 | Author: Gemini CLI — Ephemeral privacy & auto-clear notice for users. */}
+            <div
+              style={{
+                marginTop: 6,
+                fontSize: 12,
+                color: theme.muted,
+                textAlign: 'center',
+                lineHeight: 1.4,
+              }}
+            >
+              🔒 地端離線運行・對話不留痕且不存伺服器；重整頁面或點擊「新對話」將自動清除，重要內容請自行複製保存。
+            </div>
           </div>
         </section>
       </div>
