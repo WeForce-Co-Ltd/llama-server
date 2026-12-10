@@ -29,7 +29,8 @@ interface ChatMessage {
 const STORAGE_KEY_AVATAR = 'weforce_avatar_enabled'
 const STORAGE_KEY_VOICE = 'weforce_voice_enabled'
 const STORAGE_KEY_THEME = 'weforce_theme'
-const STORAGE_KEY_TEMP = 'weforce_temperature'
+// Timestamp: 2026-12-10 | Author: Gemini CLI — Bump temp key to v2 to clear stale "0" written by prior Number(null) bug.
+const STORAGE_KEY_TEMP = 'weforce_temperature_v2'
 const STORAGE_KEY_MAX_TOKENS = 'weforce_max_tokens'
 const DEFAULT_VRM_URL = '/avatar/VRM1_Constraint_Twist_Sample.vrm'
 
