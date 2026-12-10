@@ -4,13 +4,16 @@
 import asyncio
 from collections import OrderedDict
 import hashlib
+import io
 import json
 import logging
 import os
 import re
+import struct
 import subprocess
 import time
 import uuid
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -77,6 +80,110 @@ PUBLIC_DIR = Path.home() / "inkling" / "public"
 AVATAR_DIST_DIR = Path(
     os.environ.get("AVATAR_WEB_DIST", str(Path.home() / "inkling" / "avatar-web" / "dist"))
 )
+# 2026-12-10 Gemini CLI: Optional 100% offline CPU-only Mandarin/English TTS (sherpa-onnx, 0 MB VRAM).
+TTS_MODEL_DIR = Path(
+    os.environ.get(
+        "WEFORCE_TTS_MODEL_DIR",
+        str(Path.home() / "inkling" / "models" / "tts" / "vits-melo-tts-zh_en"),
+    )
+)
+_TTS_MAX_CHARS = 400
+_TTS_CONCURRENCY = asyncio.Semaphore(2)
+_tts_engine: Any = None
+_tts_load_attempted = False
+_tts_load_error: str | None = None
+_MD_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
+_MD_INLINE_RE = re.compile(r"[`*_~#>]+")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_URL_RE = re.compile(r"https?://\S+")
+
+
+def _clean_tts_text(raw: str) -> str:
+    """Strip Markdown/URLs so TTS reads natural speech cleanly without code noise."""
+    text = _MD_CODE_BLOCK_RE.sub("。", raw or "")
+    text = _MD_LINK_RE.sub(r"\1", text)
+    text = _URL_RE.sub("", text)
+    text = _MD_INLINE_RE.sub("", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > _TTS_MAX_CHARS:
+        text = text[:_TTS_MAX_CHARS]
+    return text
+
+
+def _encode_pcm_wav(samples: Any, sample_rate: int) -> bytes:
+    """Encode float32 [-1, 1] mono samples into standard 16-bit PCM WAV bytes in memory."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(int(sample_rate))
+        pcm = bytearray(len(samples) * 2)
+        for i, s in enumerate(samples):
+            val = int(max(-1.0, min(1.0, float(s))) * 32767.0)
+            struct.pack_into("<h", pcm, i * 2, val)
+        wf.writeframes(bytes(pcm))
+    return buf.getvalue()
+
+
+def _get_tts_engine() -> Any:
+    """Lazy-load sherpa-onnx OfflineTts on CPU (0 MB VRAM); never raises on startup."""
+    global _tts_engine, _tts_load_attempted, _tts_load_error
+    if _tts_engine is not None:
+        return _tts_engine
+    if _tts_load_attempted:
+        return None
+    _tts_load_attempted = True
+    try:
+        import sherpa_onnx  # type: ignore[import-not-found]
+    except Exception as exc:
+        _tts_load_error = f"sherpa_onnx not installed: {exc}"
+        return None
+
+    model_file = TTS_MODEL_DIR / "model.onnx"
+    tokens_file = TTS_MODEL_DIR / "tokens.txt"
+    lexicon_file = TTS_MODEL_DIR / "lexicon.txt"
+    if not (model_file.is_file() and tokens_file.is_file()):
+        _tts_load_error = f"TTS model files not found in {TTS_MODEL_DIR}"
+        return None
+
+    dict_dir = TTS_MODEL_DIR / "dict"
+    fst_files = [
+        str(TTS_MODEL_DIR / name)
+        for name in ("phone.fst", "date.fst", "number.fst")
+        if (TTS_MODEL_DIR / name).is_file()
+    ]
+    vits_cfg = sherpa_onnx.OfflineTtsVitsModelConfig(
+        model=str(model_file),
+        lexicon=str(lexicon_file) if lexicon_file.is_file() else "",
+        tokens=str(tokens_file),
+        dict_dir=str(dict_dir) if dict_dir.is_dir() else "",
+    )
+    model_cfg = sherpa_onnx.OfflineTtsModelConfig(
+        vits=vits_cfg,
+        provider="cpu",
+        num_threads=4,
+    )
+    tts_cfg = sherpa_onnx.OfflineTtsConfig(
+        model=model_cfg,
+        rule_fsts=",".join(fst_files),
+        max_num_sentences=2,
+    )
+    if not tts_cfg.validate():
+        _tts_load_error = "Invalid sherpa-onnx OfflineTtsConfig"
+        return None
+    _tts_engine = sherpa_onnx.OfflineTts(tts_cfg)
+    _tts_load_error = None
+    return _tts_engine
+
+
+def _synthesize_wav_sync(text: str, speed: float = 1.0) -> bytes:
+    engine = _get_tts_engine()
+    if engine is None:
+        raise RuntimeError(_tts_load_error or "Offline TTS engine unavailable")
+    audio = engine.generate(text, sid=0, speed=speed)
+    if not audio.samples:
+        raise RuntimeError("TTS engine returned empty audio")
+    return _encode_pcm_wav(audio.samples, audio.sample_rate)
 
 TOO_LONG_MSG = (
     "⚠️ **【系統提示：內容或附件過長】**\n\n"
@@ -646,6 +753,63 @@ async def chat_completions(request: Request):
             state.record(req_id, model, True, est, t0, outcome)
 
     return StreamingResponse(_stream_proxy(), media_type="text/event-stream")
+
+
+# 2026-12-10 Gemini CLI: Offline CPU TTS endpoints (isolated from LLM chat; never logs input text).
+@app.get("/v1/audio/status")
+async def audio_status():
+    model_ready = (TTS_MODEL_DIR / "model.onnx").is_file() and (TTS_MODEL_DIR / "tokens.txt").is_file()
+    try:
+        import sherpa_onnx  # noqa: F401
+        pkg_ready = True
+    except Exception:
+        pkg_ready = False
+    return {
+        "available": bool(model_ready and pkg_ready),
+        "engine": "sherpa-onnx",
+        "model": TTS_MODEL_DIR.name,
+        "provider": "cpu",
+    }
+
+
+@app.post("/v1/audio/speech")
+async def audio_speech(request: Request):
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+    raw_text = str(payload.get("input") or "")
+    cleaned = _clean_tts_text(raw_text)
+    if not cleaned:
+        return JSONResponse({"error": "Empty input text"}, status_code=400)
+    try:
+        speed = max(0.7, min(1.5, float(payload.get("speed", 1.05))))
+    except Exception:
+        speed = 1.05
+
+    t0 = time.perf_counter()
+    try:
+        async with _TTS_CONCURRENCY:
+            wav_bytes = await asyncio.to_thread(_synthesize_wav_sync, cleaned, speed)
+    except RuntimeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=503)
+    except Exception as exc:
+        logger.warning(json.dumps({"ts": round(time.time(), 3), "event": "tts_error", "error": type(exc).__name__}))
+        return JSONResponse({"error": "TTS synthesis failed"}, status_code=500)
+
+    # Privacy: log only metadata (char count + latency), never raw spoken text.
+    logger.info(
+        json.dumps(
+            {
+                "ts": round(time.time(), 3),
+                "event": "tts_ok",
+                "chars": len(cleaned),
+                "bytes": len(wav_bytes),
+                "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+            }
+        )
+    )
+    return Response(content=wav_bytes, media_type="audio/wav")
 
 
 # 2026-12-10 Gemini CLI: Mount WeForce Avatar static asset directories before catch-all proxy.

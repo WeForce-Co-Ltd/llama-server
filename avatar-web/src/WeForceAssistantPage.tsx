@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AvatarLifecycleController } from './avatar/runtime'
 import { DEFAULT_FULL_BODY_VRMA_DEMO } from './avatar/vrma-pose'
+import { WeForceSpeechPlayer, extractSpeakableSentences } from './avatar/speech-player'
 
 interface AttachmentItem {
   id: string
@@ -26,6 +27,7 @@ interface ChatMessage {
 }
 
 const STORAGE_KEY_AVATAR = 'weforce_avatar_enabled'
+const STORAGE_KEY_VOICE = 'weforce_voice_enabled'
 const STORAGE_KEY_THEME = 'weforce_theme'
 const STORAGE_KEY_TEMP = 'weforce_temperature'
 const STORAGE_KEY_MAX_TOKENS = 'weforce_max_tokens'
@@ -111,6 +113,12 @@ export default function WeForceAssistantPage() {
   const [avatarEnabled, setAvatarEnabled] = useState<boolean>(
     () => localStorage.getItem(STORAGE_KEY_AVATAR) !== 'false',
   )
+  // Timestamp: 2026-12-10 | Author: Gemini CLI — Wave 2 offline voice toggle (default OFF for quiet office etiquette).
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(
+    () => localStorage.getItem(STORAGE_KEY_VOICE) === 'true',
+  )
+  const voiceEnabledRef = useRef(voiceEnabled)
+  const speechPlayerRef = useRef<WeForceSpeechPlayer | null>(null)
   const [themeMode, setThemeMode] = useState<ThemeMode>(
     () => (localStorage.getItem(STORAGE_KEY_THEME) === 'light' ? 'light' : 'dark'),
   )
@@ -140,6 +148,23 @@ export default function WeForceAssistantPage() {
   }, [avatarEnabled])
 
   useEffect(() => {
+    voiceEnabledRef.current = voiceEnabled
+    localStorage.setItem(STORAGE_KEY_VOICE, voiceEnabled ? 'true' : 'false')
+    if (!voiceEnabled) {
+      speechPlayerRef.current?.stop()
+    }
+  }, [voiceEnabled])
+
+  useEffect(() => {
+    const player = new WeForceSpeechPlayer()
+    speechPlayerRef.current = player
+    return () => {
+      player.dispose()
+      speechPlayerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
     localStorage.setItem(STORAGE_KEY_THEME, themeMode)
   }, [themeMode])
 
@@ -164,6 +189,7 @@ export default function WeForceAssistantPage() {
     const canvas = canvasRef.current
     if (!canvas) return
     const runtime = new AvatarLifecycleController(canvas)
+    runtime.setSpeechSource(() => speechPlayerRef.current?.speechMouth() ?? { active: false, level: 0 })
     runtimeRef.current = runtime
     let cancelled = false
 
@@ -207,9 +233,10 @@ export default function WeForceAssistantPage() {
     }
   }, [avatarEnabled])
 
-  // Gentle mouth animation synced to streaming state
+  // Gentle synthetic mouth animation only when streaming silently (voice OFF);
+  // when voice is ON, real WebAudio a/i/u/e/o lip-sync drives the mouth directly.
   useEffect(() => {
-    if (!streaming) {
+    if (!streaming || voiceEnabled) {
       runtimeRef.current?.setManualMouth(0)
       return
     }
@@ -223,7 +250,7 @@ export default function WeForceAssistantPage() {
       window.clearInterval(timer)
       runtimeRef.current?.setManualMouth(0)
     }
-  }, [streaming])
+  }, [streaming, voiceEnabled])
 
   async function checkHealth(targetBase = apiBase) {
     const base = targetBase.trim().replace(/\/+$/, '')
@@ -309,6 +336,10 @@ export default function WeForceAssistantPage() {
 
     const turnId = `turn-${++turnSeqRef.current}`
     activeTurnRef.current = turnId
+    speechPlayerRef.current?.stop()
+    if (voiceEnabledRef.current) {
+      void speechPlayerRef.current?.unlock()
+    }
     if (moodResetTimerRef.current !== undefined) {
       window.clearTimeout(moodResetTimerRef.current)
       moodResetTimerRef.current = undefined
@@ -363,6 +394,7 @@ export default function WeForceAssistantPage() {
       const decoder = new TextDecoder()
       let buffer = ''
       let acc = ''
+      let ttsBuffer = ''
       let speakingStarted = false
 
       while (true) {
@@ -390,6 +422,14 @@ export default function WeForceAssistantPage() {
                 runtimeRef.current?.apply({ emotion: 'thinking', intensity: 0.25, gesture: 'none', gaze: 'user' })
               }
               acc += delta
+              if (voiceEnabledRef.current) {
+                ttsBuffer += delta
+                const extracted = extractSpeakableSentences(ttsBuffer)
+                ttsBuffer = extracted.remainder
+                for (const sentence of extracted.sentences) {
+                  speechPlayerRef.current?.enqueue(sentence, base)
+                }
+              }
               if (acc.length > 0 && acc.length % 220 < delta.length) {
                 runtimeRef.current?.requestSemanticGesture('explain', { intensity: 0.75, speed: 0.85, source: 'semantic' })
               }
@@ -403,6 +443,9 @@ export default function WeForceAssistantPage() {
             // Ignore partial/keepalive SSE frames
           }
         }
+      }
+      if (voiceEnabledRef.current && ttsBuffer.trim().length > 0) {
+        speechPlayerRef.current?.enqueue(ttsBuffer.trim(), base)
       }
       runtimeRef.current?.setSpokenTextLength(turnId, acc.length)
       // Timestamp: 2026-12-10 | Author: Gemini CLI — Trigger calm single nod + brief subtle smile (0.30), then return to neutral.
@@ -526,6 +569,31 @@ export default function WeForceAssistantPage() {
             {themeMode === 'dark' ? '☀️ 淺色' : '🌙 深色'}
           </button>
           <button
+            onClick={() => {
+              const next = !voiceEnabled
+              setVoiceEnabled(next)
+              if (next) {
+                void speechPlayerRef.current?.unlock()
+              } else {
+                speechPlayerRef.current?.stop()
+              }
+            }}
+            aria-pressed={voiceEnabled}
+            title="開啟／關閉離線中文語音朗讀與母音對嘴（預設關閉）"
+            style={{
+              padding: '6px 12px',
+              borderRadius: 6,
+              border: voiceEnabled ? '1px solid #0ea5e9' : `1px solid ${theme.inputBorder}`,
+              background: voiceEnabled ? 'rgba(14, 165, 233, 0.16)' : theme.btnBg,
+              color: voiceEnabled && themeMode === 'light' ? '#0369a1' : theme.text,
+              cursor: 'pointer',
+              fontSize: 13,
+              fontWeight: 600,
+            }}
+          >
+            {voiceEnabled ? '🔊 語音: ON' : '🔇 語音: OFF'}
+          </button>
+          <button
             onClick={() => setAvatarEnabled((prev) => !prev)}
             aria-pressed={avatarEnabled}
             style={{
@@ -608,6 +676,7 @@ export default function WeForceAssistantPage() {
           <button
             onClick={() => {
               abortRef.current?.abort()
+              speechPlayerRef.current?.stop()
               setStreaming(false)
               runtimeRef.current?.playbackEnded(activeTurnRef.current)
               runtimeRef.current?.setRuntimeState('READY')
@@ -904,7 +973,10 @@ export default function WeForceAssistantPage() {
               />
               {streaming ? (
                 <button
-                  onClick={() => abortRef.current?.abort()}
+                  onClick={() => {
+                    abortRef.current?.abort()
+                    speechPlayerRef.current?.stop()
+                  }}
                   style={{
                     padding: '12px 18px',
                     borderRadius: 10,
