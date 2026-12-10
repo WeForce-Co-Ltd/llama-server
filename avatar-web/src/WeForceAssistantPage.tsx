@@ -29,10 +29,17 @@ interface ChatMessage {
 const STORAGE_KEY_AVATAR = 'weforce_avatar_enabled'
 const STORAGE_KEY_VOICE = 'weforce_voice_enabled'
 const STORAGE_KEY_THEME = 'weforce_theme'
-// Timestamp: 2026-12-10 | Author: Gemini CLI — Bump temp key to v2 to clear stale "0" written by prior Number(null) bug.
-const STORAGE_KEY_TEMP = 'weforce_temperature_v2'
-const STORAGE_KEY_MAX_TOKENS = 'weforce_max_tokens'
+// Timestamp: 2026-12-10 | Author: Gemini CLI — Replace raw Temp/MaxTokens inputs with safe 3-preset style selector.
+const STORAGE_KEY_STYLE = 'weforce_reply_style'
+const SAFE_MAX_TOKENS = 4096
 const DEFAULT_VRM_URL = '/avatar/VRM1_Constraint_Twist_Sample.vrm'
+
+type ReplyStyle = 'precise' | 'balanced' | 'creative'
+const REPLY_STYLES: Record<ReplyStyle, { label: string; temperature: number }> = {
+  precise: { label: '精準 (0.3)', temperature: 0.3 },
+  balanced: { label: '標準 (0.7)', temperature: 0.7 },
+  creative: { label: '創意 (1.0)', temperature: 1.0 },
+}
 
 type ThemeMode = 'dark' | 'light'
 
@@ -127,17 +134,11 @@ export default function WeForceAssistantPage() {
   const turnSeqRef = useRef(0)
   const activeTurnRef = useRef<string | undefined>(undefined)
   const moodResetTimerRef = useRef<number | undefined>(undefined)
-  // Timestamp: 2026-12-10 | Author: Gemini CLI — Guard against Number(null) === 0 so default temperature is 0.7.
-  const [temperature, setTemperature] = useState<number>(() => {
-    const raw = localStorage.getItem(STORAGE_KEY_TEMP)
-    if (raw === null || raw.trim() === '') return 0.7
-    const saved = Number(raw)
-    return Number.isFinite(saved) && saved >= 0 && saved <= 2 ? saved : 0.7
+  const [replyStyle, setReplyStyle] = useState<ReplyStyle>(() => {
+    const raw = localStorage.getItem(STORAGE_KEY_STYLE)
+    return raw === 'precise' || raw === 'creative' ? raw : 'balanced'
   })
-  const [maxTokens, setMaxTokens] = useState<number>(() => {
-    const saved = Number(localStorage.getItem(STORAGE_KEY_MAX_TOKENS))
-    return Number.isFinite(saved) && saved >= 64 ? Math.round(saved) : 4096
-  })
+  const temperature = REPLY_STYLES[replyStyle].temperature
   const [health, setHealth] = useState<'unknown' | 'ok' | 'error'>('unknown')
   const [activeModel, setActiveModel] = useState<string>('default')
   const [avatarReady, setAvatarReady] = useState(false)
@@ -173,12 +174,8 @@ export default function WeForceAssistantPage() {
   }, [themeMode])
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY_TEMP, String(temperature))
-  }, [temperature])
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEY_MAX_TOKENS, String(maxTokens))
-  }, [maxTokens])
+    localStorage.setItem(STORAGE_KEY_STYLE, replyStyle)
+  }, [replyStyle])
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -384,7 +381,7 @@ export default function WeForceAssistantPage() {
           model: activeModel || 'default',
           stream: true,
           temperature,
-          max_tokens: maxTokens,
+          max_tokens: SAFE_MAX_TOKENS,
           messages: apiMessages,
         }),
         signal: controller.signal,
@@ -617,65 +614,32 @@ export default function WeForceAssistantPage() {
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 4,
+              gap: 6,
               fontSize: 13,
               color: theme.muted,
             }}
           >
-            Temp
-            <input
-              type="number"
-              min={0}
-              max={2}
-              step={0.1}
-              value={temperature}
-              onChange={(e) => {
-                const v = parseFloat(e.target.value)
-                if (Number.isFinite(v)) setTemperature(Math.min(2, Math.max(0, v)))
-              }}
-              aria-label="Temperature"
+            風格
+            <select
+              value={replyStyle}
+              onChange={(e) => setReplyStyle(e.target.value as ReplyStyle)}
+              aria-label="回覆風格"
+              title="選擇回覆風格（Max Tokens 安全鎖定 4096）"
               style={{
-                width: 58,
-                padding: '5px 6px',
+                padding: '5px 8px',
                 borderRadius: 6,
                 border: `1px solid ${theme.inputBorder}`,
                 background: theme.inputBg,
                 color: theme.text,
                 fontSize: 13,
+                fontWeight: 600,
+                cursor: 'pointer',
               }}
-            />
-          </label>
-          <label
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4,
-              fontSize: 13,
-              color: theme.muted,
-            }}
-          >
-            Max Tokens
-            <input
-              type="number"
-              min={64}
-              max={65536}
-              step={256}
-              value={maxTokens}
-              onChange={(e) => {
-                const v = parseInt(e.target.value, 10)
-                if (Number.isFinite(v)) setMaxTokens(Math.min(65536, Math.max(64, v)))
-              }}
-              aria-label="Max Tokens"
-              style={{
-                width: 78,
-                padding: '5px 6px',
-                borderRadius: 6,
-                border: `1px solid ${theme.inputBorder}`,
-                background: theme.inputBg,
-                color: theme.text,
-                fontSize: 13,
-              }}
-            />
+            >
+              <option value="precise">{REPLY_STYLES.precise.label}</option>
+              <option value="balanced">{REPLY_STYLES.balanced.label}</option>
+              <option value="creative">{REPLY_STYLES.creative.label}</option>
+            </select>
           </label>
           <button
             onClick={() => {
