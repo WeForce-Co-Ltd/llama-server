@@ -1,0 +1,22 @@
+Asset: idle-maid.vrma
+Title/description: Maid-style standing idle with hands clasped in front
+Creator: notelm / Desktop Homunculus contributors
+Source repository: https://github.com/not-elm/desktop-homunculus
+Pinned source: https://github.com/not-elm/desktop-homunculus/blob/30d11a5ad72f97f405117086839acd0ea87e1c49/mods/assets/vrma/idle-maid.vrma
+Source revision: 30d11a5ad72f97f405117086839acd0ea87e1c49
+Downloaded SHA-256: 2330a46dca367be234f5b18acf71166513ee1891dbaa7b92224869c570019249
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+License URL: https://creativecommons.org/licenses/by/4.0/
+Attribution: "idle-maid.vrma" by notelm / Desktop Homunculus contributors, licensed under CC BY 4.0.
+
+The source repository identifies its creative assets and documentation as
+CC BY 4.0. This notice accompanies the unmodified animation file.
+
+Application adaptation: the Local-first AI Virtual Character Runtime's
+"restrained-clasped" playback profile preserves the authored arm/hand contact
+while damping hips, legs, torso, neck, and head after target-VRM retargeting.
+The original animation bytes above remain unchanged.
+
+The default standing conversation clips use the first retargeted pose from
+idle-maid.vrma with local arm placement and keyframes for breathing, greeting,
+listening, thinking, and speech. The preview avatar retains a fitted clasp.

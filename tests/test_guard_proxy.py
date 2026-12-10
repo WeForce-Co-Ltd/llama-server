@@ -485,3 +485,51 @@ def test_single_huge_message_not_compacted_still_blocked(client, monkeypatch):
     assert "內容或附件過長" in resp.json()["choices"][0]["message"]["content"]
     assert guard_proxy.state.counters["compacted"] == 0
     assert guard_proxy.state.counters["blocked_too_long"] == 1
+
+
+# 2026-12-10 Gemini CLI: Unit tests for Wave 2 offline CPU TTS endpoints (privacy, markdown cleaning, graceful 503).
+def test_tts_clean_text_strips_markdown_and_urls():
+    raw = "### 結論\n請看 **重點** [文件](https://example.com) 與 `code` ```python\nprint(1)\n```"
+    cleaned = guard_proxy._clean_tts_text(raw)
+    assert "###" not in cleaned
+    assert "**" not in cleaned
+    assert "https://" not in cleaned
+    assert "print(1)" not in cleaned
+    assert "結論" in cleaned and "重點" in cleaned and "文件" in cleaned
+
+
+def test_audio_speech_returns_wav_and_never_logs_text(client, monkeypatch):
+    captured: list[str] = []
+
+    class _ListHandler(logging.Handler):
+        def emit(self, record):
+            captured.append(record.getMessage())
+
+    handler = _ListHandler()
+    guard_proxy.logger.addHandler(handler)
+    try:
+        fake_wav = guard_proxy._encode_pcm_wav([0.0, 0.25, -0.25, 0.0], 22050)
+        monkeypatch.setattr(guard_proxy, "_synthesize_wav_sync", lambda text, speed=1.0: fake_wav)
+        secret_text = "機密營收數字987654321"
+        resp = client.post("/v1/audio/speech", json={"input": secret_text, "speed": 1.0})
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("audio/wav")
+        assert resp.content[:4] == b"RIFF"
+        assert all(secret_text not in line for line in captured)
+    finally:
+        guard_proxy.logger.removeHandler(handler)
+
+
+def test_audio_speech_returns_503_when_engine_unavailable(client, monkeypatch):
+    def _fail(text, speed=1.0):
+        raise RuntimeError("Offline TTS engine unavailable")
+
+    monkeypatch.setattr(guard_proxy, "_synthesize_wav_sync", _fail)
+    resp = client.post("/v1/audio/speech", json={"input": "你好"})
+    assert resp.status_code == 503
+    assert "unavailable" in resp.json()["error"].lower()
+
+
+def test_audio_speech_rejects_empty_input(client):
+    resp = client.post("/v1/audio/speech", json={"input": "   "})
+    assert resp.status_code == 400
